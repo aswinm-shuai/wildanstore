@@ -215,3 +215,23 @@ test('impor backup aplikasi lama, akun lama tetap bisa login', async () => {
     assert.equal(t.body.result.no, 'INV-00008');
   } finally { base = keep; other.server.closeAllConnections(); other.server.close(); }
 });
+
+test('reset password: owner pakai kode setup, kasir direset oleh owner', async () => {
+  const x = client();
+  const body = { email: 'owner@toko.test', password: 'barusekali1' };
+  assert.equal((await x('POST', '/api/reset', { ...body, code: 'SALAH' })).status, 403);
+  assert.equal((await x('POST', '/api/reset', { ...body, code: 'TESTCODE', email: 'k@toko.test' })).status, 403);
+  assert.equal((await x('POST', '/api/reset', { ...body, code: 'testcode', password: '1' })).status, 400);
+  assert.equal((await x('POST', '/api/reset', { ...body, code: 'testcode' })).status, 200);
+  assert.equal((await x('POST', '/api/login', { email: body.email, password: 'rahasia1' })).status, 401);
+  assert.equal((await x('POST', '/api/login', body)).status, 200);
+  const users = (await x.state()).users;
+  const k = users.find(u => u.role === 'kasir' && u.active), o = users.find(u => u.role === 'owner');
+  assert.equal((await x.act('user.reset', { id: o.id, password: 'rahasia2' })).status, 400);
+  assert.equal((await x.act('user.reset', { id: k.id, password: 'kasirbaru1' })).status, 200);
+  const y = client();
+  assert.equal((await y('POST', '/api/login', { email: k.email, password: 'kasirbaru1' })).status, 200);
+  assert.equal((await y.act('user.reset', { id: k.id, password: 'kasirbaru2' })).status, 403);
+  for (let i = 0; i < 5; i++) await y('POST', '/api/reset', { ...body, code: 'SALAH' });
+  assert.equal((await y('POST', '/api/reset', { ...body, code: 'TESTCODE' })).status, 429);
+});

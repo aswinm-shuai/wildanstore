@@ -50,7 +50,7 @@ function createApi(db, { setupCode } = {}) {
       const b = await req.json(25e6);
       if (hasUsers()) throw new X.AppError('Akun owner sudah ada', 409);
       if (!code) throw new X.AppError('SETUP_CODE belum diatur di server', 503);
-      if (String(b.code || '').trim().toUpperCase() !== code) throw new X.AppError('Kode setup salah. Lihat jendela server.', 403);
+      if (String(b.code || '').trim().toUpperCase() !== code) throw new X.AppError('Kode setup salah', 403);
       const result = tx(db, () => {
         if (b.legacy) {
           const r = X.restore(db, b.legacy, 'setup');
@@ -65,6 +65,29 @@ function createApi(db, { setupCode } = {}) {
         return { notes: [] };
       });
       return reply(200, result);
+    }
+    // Lupa password owner: dibuktikan dengan SETUP_CODE, yang hanya diketahui pemegang server.
+    if (route === 'POST /api/reset') {
+      const b = await req.json(1e4);
+      const key = `reset|${req.ip}`;
+      const t = tries.get(key);
+      if (t && t.n >= 5 && Date.now() < t.until) throw new X.AppError('Terlalu banyak percobaan. Coba lagi dalam 5 menit.', 429);
+      if (!code) throw new X.AppError('SETUP_CODE belum diatur di server', 503);
+      const u = db.prepare("SELECT * FROM users WHERE email=? AND role='owner'").get(String(b.email || '').trim().toLowerCase());
+      if (String(b.code || '').trim().toUpperCase() !== code || !u) {
+        tries.set(key, { n: t && Date.now() < t.until ? t.n + 1 : 1, until: Date.now() + 3e5 });
+        X.log(db, 'login_fail', 'reset password');
+        throw new X.AppError('Kode setup atau email owner salah', 403);
+      }
+      const pw = X.hashPassword(X.validPassword(b.password));
+      tx(db, () => {
+        db.prepare('UPDATE users SET pw=?, active=1 WHERE id=?').run(pw, u.id);
+        db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
+        X.log(db, 'pw_reset', u.name, u.email);
+      });
+      tries.delete(key);
+      for (const k of tries.keys()) if (k.endsWith(`|${u.email}`)) tries.delete(k);
+      return reply(200, {});
     }
     if (route === 'POST /api/login') {
       const b = await req.json(1e4);

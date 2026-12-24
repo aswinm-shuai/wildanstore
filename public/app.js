@@ -86,11 +86,22 @@ const deco = () => `${flower('corner tl')}${flower('corner tr')}${flower('corner
 function authView() {
   $('#root').innerHTML = `${deco()}<div class="auth"><div class="card"><div class="logo"><i>W</i>Warung Jajan Wildan</div>
   <form onsubmit="return doLogin(event)"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="row"><input type="checkbox" name="remember"> Ingat saya</label><button class="b1 wide">Masuk</button></form>
-  <p class="m">Akun kasir dan admin gudang dibuat oleh owner di Pengaturan.</p></div></div>`;
+  <p class="m">Akun kasir dan admin gudang dibuat oleh owner di Pengaturan.</p><button type="button" class="b2 wide" onclick="resetView()">Lupa password owner?</button></div></div>`;
+}
+function resetView() {
+  $('#root').innerHTML = `${deco()}<div class="auth"><div class="card"><div class="logo"><i>W</i>Reset password owner</div>
+  <p class="m">Isi kode setup (SETUP_CODE) toko. Kasir dan admin gudang: minta owner mereset dari Pengaturan.</p>
+  <form onsubmit="return doReset(event)"><label>Kode setup<input name="code" type="password" required autocomplete="off"></label><label>Email owner<input name="email" type="email" autocomplete="username" required></label><label>Password baru (min 6)<input name="password" type="password" minlength="6" autocomplete="new-password" required></label><button class="b1 wide">Simpan password baru</button></form>
+  <button type="button" class="b2 wide" onclick="authView()">Kembali</button></div></div>`;
+}
+function doReset(e) {
+  e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+  attempt(async () => { await api('POST', '/api/reset', f); authView(); toast('Password diganti. Silakan masuk.'); });
+  return false;
 }
 function setupView() {
   $('#root').innerHTML = `${deco()}<div class="auth"><div class="card"><div class="logo"><i>W</i>Pengaturan awal toko</div>
-  <p class="m">Masukkan kode setup yang tampil di jendela server.</p>
+  <p class="m">Masukkan kode setup (SETUP_CODE di hosting, atau yang tampil di jendela server).</p>
   <form onsubmit="return doSetup(event)"><label>Kode setup<input name="code" required autocomplete="off"></label><label>Nama owner<input name="name" required></label><label>Email<input name="email" type="email" required></label><label>Password (min 6)<input name="password" type="password" minlength="6" required></label><label class="row"><input type="checkbox" name="demo"> Isi 100 produk demo (harga & barcode contoh)</label><button class="b1 wide">Buat akun owner</button></form>
   <details><summary>Pindahkan data dari aplikasi lama</summary><p class="m">Di aplikasi lama buka Pengaturan → Backup, salin semua teksnya, lalu tempel di sini. Isi juga kode setup di atas. Akun lama ikut dipindahkan.</p><textarea id="legacy" rows="4" aria-label="Data JSON aplikasi lama"></textarea><button class="b2 wide" onclick="doImport()">Pindahkan data</button></details></div></div>`;
 }
@@ -259,10 +270,10 @@ const V = {
   },
   set() {
     const u = S.user, o = u.role === 'owner';
-    return `<div class="two"><div class="card"><h3>Profil</h3><p>${esc(u.name)} · ${esc(u.email)} · <span class="bd">${u.role}</span></p><button class="b2" onclick="profForm()">Edit profil</button></div>${o ? `<div class="card"><h3>Identitas Warung</h3><p>${esc(db.shop.name)}<br><span class="m">${esc(db.shop.addr)} ${esc(db.shop.phone)}</span></p><button class="b2" onclick="shopForm()">Edit</button></div>` : ''}</div>${o ? `<div class="card"><div class="row sp"><h3>Akun Pengguna</h3><button class="b1 bs" onclick="userForm()">+ Kasir/Admin</button></div>${tbl(['Nama', 'Email', 'Peran', 'Status'], db.users.map(x => [esc(x.name), esc(x.email), x.role, x.role === 'owner' ? 'aktif' : `<button class="b2 bs" onclick="toggleUser('${x.id}')">${x.active ? 'Nonaktifkan' : 'Aktifkan'}</button>`]))}</div><div class="card"><h3>Data</h3><div class="row"><button class="b2" onclick="backup()">Unduh backup</button><button class="b2" onclick="restore()">Pulihkan / impor</button><button class="b2" onclick="seedDemo()">Tambah produk demo</button></div></div>` : ''}<div class="row"><button class="b2" onclick="installApp()">Pasang aplikasi</button><button class="b2" onclick="logout()">Keluar</button></div>`;
+    return `<div class="two"><div class="card"><h3>Profil</h3><p>${esc(u.name)} · ${esc(u.email)} · <span class="bd">${u.role}</span></p><button class="b2" onclick="profForm()">Edit profil</button></div>${o ? `<div class="card"><h3>Identitas Warung</h3><p>${esc(db.shop.name)}<br><span class="m">${esc(db.shop.addr)} ${esc(db.shop.phone)}</span></p><button class="b2" onclick="shopForm()">Edit</button></div>` : ''}</div>${o ? `<div class="card"><div class="row sp"><h3>Akun Pengguna</h3><button class="b1 bs" onclick="userForm()">+ Kasir/Admin</button></div>${tbl(['Nama', 'Email', 'Peran', 'Status'], db.users.map(x => [esc(x.name), esc(x.email), x.role, x.role === 'owner' ? 'aktif' : `<button class="b2 bs" onclick="toggleUser('${x.id}')">${x.active ? 'Nonaktifkan' : 'Aktifkan'}</button> <button class="b2 bs" onclick="resetUser('${x.id}')">Reset password</button>`]))}</div><div class="card"><h3>Data</h3><div class="row"><button class="b2" onclick="backup()">Unduh backup</button><button class="b2" onclick="restore()">Pulihkan / impor</button><button class="b2" onclick="seedDemo()">Tambah produk demo</button></div></div>` : ''}<div class="row"><button class="b2" onclick="installApp()">Pasang aplikasi</button><button class="b2" onclick="logout()">Keluar</button></div>`;
   },
 };
-const ACT = { sale_ok: 'Transaksi berhasil', sale_fail: 'Transaksi gagal', sale_void: 'Transaksi dibatalkan', product_add: 'Produk ditambahkan', product_edit: 'Produk diubah', product_toggle: 'Produk aktif/nonaktif', scan_ok: 'Scan dikenali', scan_not_found: 'Barcode tidak ditemukan', login: 'Login', login_fail: 'Login gagal', logout: 'Logout', stock: 'Kelola stok', purchase: 'Pengadaan', purchase_void: 'Pengadaan dibatalkan', pos_open: 'Membuka kasir', camera_open: 'Kamera dibuka', camera_fail: 'Kamera gagal', client_error: 'Error di perangkat', server_error: 'Error server', price_override: 'Harga diubah kasir', debt_pay: 'Pembayaran utang', user_add: 'Akun dibuat', user_toggle: 'Akun aktif/nonaktif', restore: 'Pemulihan data' };
+const ACT = { sale_ok: 'Transaksi berhasil', sale_fail: 'Transaksi gagal', sale_void: 'Transaksi dibatalkan', product_add: 'Produk ditambahkan', product_edit: 'Produk diubah', product_toggle: 'Produk aktif/nonaktif', scan_ok: 'Scan dikenali', scan_not_found: 'Barcode tidak ditemukan', login: 'Login', login_fail: 'Login gagal', pw_reset: 'Password direset', logout: 'Logout', stock: 'Kelola stok', purchase: 'Pengadaan', purchase_void: 'Pengadaan dibatalkan', pos_open: 'Membuka kasir', camera_open: 'Kamera dibuka', camera_fail: 'Kamera gagal', client_error: 'Error di perangkat', server_error: 'Error server', price_override: 'Harga diubah kasir', debt_pay: 'Pembayaran utang', user_add: 'Akun dibuat', user_toggle: 'Akun aktif/nonaktif', restore: 'Pemulihan data' };
 function activityHTML() {
   if (S.user.role !== 'owner') return '';
   const tot = (db.activityTotals || []).slice().sort((a, b) => b.n - a.n);
@@ -589,6 +600,7 @@ function payForm(id) { const d = db.debts.find(x => x.id === id), r = d.total - 
 function profForm() { modal('Edit Profil', [{ n: 'name', l: 'Nama', v: S.user.name, r: 1 }, { n: 'password', l: 'Password baru (kosongkan jika tidak diganti)', t: 'password' }, { n: 'current', l: 'Password lama (wajib bila ganti password)', t: 'password' }], async d => { await run('profile.save', d); await refresh(); toast('Profil disimpan'); }); }
 function shopForm() { modal('Identitas Warung', [{ n: 'name', l: 'Nama', v: db.shop.name, r: 1 }, { n: 'addr', l: 'Alamat', v: db.shop.addr }, { n: 'phone', l: 'Telepon', v: db.shop.phone, t: 'tel' }], async d => { await run('shop.save', d); }); }
 function userForm() { modal('Akun Baru', [{ n: 'name', l: 'Nama', r: 1 }, { n: 'email', l: 'Email', t: 'email', r: 1 }, { n: 'password', l: 'Password (min 6)', t: 'password', r: 1 }, { n: 'role', l: 'Peran', t: 'select', o: [['kasir', 'Kasir'], ['gudang', 'Admin Gudang']] }], async d => { await run('user.add', d); toast('Akun dibuat'); }); }
+function resetUser(id) { modal('Reset password akun', [{ n: 'password', l: 'Password baru (min 6)', t: 'password', r: 1 }], async d => { await run('user.reset', { id, password: d.password }); toast('Password akun diganti'); }); }
 const toggleUser = id => confirmBox('Ubah status akun ini?', () => run('user.toggle', { id }));
 const seedDemo = () => confirmBox('Tambahkan produk demo yang belum ada? Harga, stok, dan barcodenya hanya contoh.', async () => { const r = await run('demo.seed'); toast(`${r.added} produk demo ditambahkan`); });
 function backup() { attempt(async () => { download(`backup-pos-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await api('GET', '/api/backup')), 'application/json'); toast('Backup diunduh'); }); }

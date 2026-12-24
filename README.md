@@ -10,9 +10,9 @@ Data tersimpan di `data/pos.db`. Memperbarui file aplikasi tidak menghapus folde
 ## Online: GitHub + Cloudflare (+ PWA)
 1. Simpan folder ini ke repositori GitHub **private** (folder `data`, `.wrangler`, `.dev.vars` sudah diabaikan).
 2. Cloudflare Dashboard → Workers & Pages → Create → Import a repository → pilih repositori.
-   Nama proyek harus `warung-jajan-wildan` (sama dengan `wrangler.jsonc`). Deploy command: `npx wrangler deploy`.
+   Nama proyek harus `wildanstore` (sama dengan `wrangler.jsonc`). Deploy command: `npx wrangler deploy`.
 3. Di proyek tersebut: Settings → Variables and Secrets → tambah **Secret** `SETUP_CODE` (kode panjang buatan sendiri), lalu Deploy.
-4. Buka alamat `https://warung-jajan-wildan.<akun>.workers.dev`, masukkan kode setup, buat akun owner.
+4. Buka alamat `https://wildanstore.<akun>.workers.dev`, masukkan kode setup, buat akun owner.
 5. Pasang sebagai aplikasi: menu browser → Instal / Tambahkan ke layar utama.
 
 Setiap push ke GitHub otomatis di-deploy. Data toko tersimpan di Durable Object (SQLite) milik akun Cloudflare,
@@ -22,7 +22,7 @@ Batasan:
 - PWA hanya menyimpan tampilan. **Transaksi membutuhkan internet.**
 - Paket gratis punya kuota harian, dan dokumentasi Cloudflare tidak konsisten soal batas CPU paket gratis (10 ms vs 30 detik).
   Pengecekan password memakai sekitar 40 ms CPU. Jika login gagal dengan error "exceeded CPU", pakai Workers Paid.
-- Belum ada fitur lupa password. Simpan password owner dengan baik.
+- Lupa password owner: tombol di layar masuk, memakai `SETUP_CODE` (simpan rahasia). Password kasir/gudang direset owner dari Pengaturan.
 
 Uji lokal versi Cloudflare: isi file `.dev.vars` dengan `SETUP_CODE=TESTCODE`, jalankan `npm run dev:cf`.
 
@@ -47,7 +47,7 @@ Pengaturan → Unduh backup (data toko, tanpa akun/password). Untuk cadangan len
 Ganti dengan barcode kemasan lewat Barang → Edit → Scan.
 
 ## Pengujian
-- `npm test` : 14 uji server
+- `npm test` : 15 uji server
 - `python3 test/e2e.py` : uji browser (butuh Python `playwright`, Chromium, `ffmpeg`)
 - `node test/load.js` : uji data besar
 

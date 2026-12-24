@@ -66,7 +66,7 @@ if (require.main === module) {
   const app = createServer({ dbFile: DB_FILE, tls });
   app.server.listen(+PORT, HOST, () => {
     console.log(`POS berjalan di ${tls ? 'https' : 'http'}://localhost:${PORT}`);
-    if (app.needsSetup()) console.log(`KODE SETUP (untuk membuat akun owner): ${app.setupCode}`);
+    console.log(`KODE SETUP (membuat akun owner / reset password): ${app.setupCode}`);
   });
   process.on('SIGINT', () => app.server.close(() => process.exit(0)) && app.server.closeAllConnections());
 }

@@ -47,6 +47,10 @@ with sync_playwright() as p:
     check('Login salah ditolak dengan pesan', toast_has(page, 'salah'))
     page.fill('[name=password]', 'rahasia1'); page.click('button:has-text("Masuk")'); page.wait_for_selector('#main')
     page.reload(); page.wait_for_selector('#main'); check('Sesi bertahan setelah muat ulang', True)
+    page.click('nav >> text=Keluar'); page.click('text=Lupa password owner?')
+    for k, v in dict(code=code, email='owner@toko.test', password='rahasia1').items(): page.fill(f'[name={k}]', v)
+    page.click('text=Simpan password baru'); check('Lupa password: tersimpan', toast_has(page, 'Password diganti'))
+    page.fill('[name=email]', 'owner@toko.test'); page.fill('[name=password]', 'rahasia1'); page.click('button.b1:has-text("Masuk")'); page.wait_for_selector('#main')
 
     # PWA
     page.evaluate('navigator.serviceWorker.ready.then(()=>1)'); page.wait_for_timeout(300)

@@ -304,6 +304,13 @@ def('user.toggle', [], (db, d, u) => {
   db.prepare('DELETE FROM sessions WHERE user_id=?').run(x.id);
   log(db, 'user_toggle', u.name, x.email);
 });
+def('user.reset', [], (db, d, u) => {
+  const x = db.prepare('SELECT * FROM users WHERE id=?').get(String(d.id)) || fail('Akun tidak ditemukan', 404);
+  if (x.role === 'owner') fail('Password owner diganti lewat Edit Profil');
+  db.prepare('UPDATE users SET pw=? WHERE id=?').run(hashPassword(validPassword(d.password)), x.id);
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(x.id);
+  log(db, 'pw_reset', u.name, x.email);
+});
 def('demo.seed', [], (db, d, u) => ({ added: seedDemo(db, u.name) }));
 
 /* ---------- backup / restore ---------- */
