@@ -434,28 +434,84 @@ addEventListener('keydown', e => {
 });
 
 let cameraStream = null, cameraTimer = null;
-function closeCamera() {
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
+function stopStream() {
   clearTimeout(cameraTimer);
   if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
-  $('#cameraOverlay')?.remove();
+}
+function closeCamera() { stopStream(); $('#cameraOverlay')?.remove(); }
+/** Pemindai: pakai bawaan HP (BarcodeDetector) bila ada, lalu ZXing sebagai cadangan. */
+async function makeDecoder() {
+  let native = null;
+  try {
+    if ('BarcodeDetector' in window) {
+      const ok = (await BarcodeDetector.getSupportedFormats()).filter(f => FORMATS.includes(f));
+      if (ok.length) native = new BarcodeDetector({ formats: ok });
+    }
+  } catch { /* pakai ZXing */ }
+  const F = ZXing.BarcodeFormat, reader = new ZXing.MultiFormatReader();
+  reader.setHints(new Map([[ZXing.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128]], [ZXing.DecodeHintType.TRY_HARDER, true]]));
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  // part = bagian tengah gambar yang dibaca (1 = seluruhnya); max = lebar maksimum yang diproses
+  return async (source, w, h, part = 1, max = 1600) => {
+    const sw = w * part, sh = h * part, scale = Math.min(1, max / sw);
+    canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
+    ctx.drawImage(source, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
+    if (native) { try { const r = await native.detect(canvas); if (r.length) return r[0].rawValue; } catch { native = null; } }
+    try { return reader.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(canvas)))).getText(); }
+    catch { return ''; }
+  };
+}
+/** Foto dari kamera bawaan HP: fokusnya jauh lebih baik daripada video di browser. */
+async function scanPhoto(input, mode) {
+  const file = input.files[0]; if (!file) return;
+  const msg = $('#scanMsg'); if (msg) msg.textContent = 'Membaca foto…';
+  try {
+    const decode = await makeDecoder(), bmp = await createImageBitmap(file);
+    let code = '';
+    for (const [part, max] of [[1, 1600], [.6, 1600], [1, 900], [.4, 1200], [1, 2600]]) {
+      code = await decode(bmp, bmp.width, bmp.height, part, max); if (code) break;
+    }
+    bmp.close();
+    if (code) { closeCamera(); scanned(mode, code); return; }
+    track('camera_fail', 'foto tidak terbaca');
+    if (msg) msg.textContent = 'Barcode pada foto belum terbaca. Foto lebih dekat, lurus, dan tanpa pantulan cahaya, atau ketik angkanya.';
+  } catch (e) { toast('Foto tidak bisa dibaca: ' + e.message, 'danger'); }
+  input.value = '';
 }
 async function startCamera(mode) {
   const problem = m => { track('camera_fail', m); toast(m, 'danger'); };
-  if (!navigator.mediaDevices?.getUserMedia) return problem('Kamera membutuhkan HTTPS atau localhost. Gunakan scanner USB atau ketik barcode.');
   if (!window.ZXing) return problem('Pustaka pemindai belum termuat. Muat ulang halaman.');
   closeCamera();
   const overlay = document.createElement('div'); overlay.id = 'cameraOverlay'; overlay.className = 'mb';
-  overlay.innerHTML = `<div class="card sheet"><h3>Scan Barcode</h3><video id="scanVideo" class="scanvideo" autoplay muted playsinline></video><p class="m" id="scanMsg">Arahkan kamera ke barcode.${mode === 'pos' ? ' Kamera tetap terbuka; jauhkan barang lalu dekatkan lagi untuk menambah jumlah.' : ''}</p><button class="b1 wide" onclick="closeCamera()">Selesai / Tutup Kamera</button></div>`;
+  overlay.innerHTML = `<div class="card sheet"><h3>Scan Barcode</h3><video id="scanVideo" class="scanvideo" autoplay muted playsinline></video><p class="m" id="scanMsg">Jarak 15–25 cm, hindari pantulan cahaya. Buram? Ketuk gambar, atau pakai Foto barcode.${mode === 'pos' ? ' Kamera tetap terbuka; jauhkan barang lalu dekatkan lagi untuk menambah jumlah.' : ''}</p>
+    <div class="row"><button type="button" class="b2" id="torchBtn" hidden>Senter</button><button type="button" class="b2" id="zoomBtn" hidden>Zoom</button><label class="b2 photobtn">Foto barcode<input type="file" id="scanFile" accept="image/*" capture="environment" hidden></label></div>
+    <button class="b1 wide" onclick="closeCamera()">Selesai / Tutup Kamera</button></div>`;
   document.body.append(overlay);
+  $('#scanFile').onclick = stopStream; // lepaskan kamera supaya aplikasi kamera HP bisa memakainya
+  $('#scanFile').onchange = e => scanPhoto(e.target, mode);
+  if (!navigator.mediaDevices?.getUserMedia) return problem('Kamera langsung membutuhkan HTTPS. Gunakan Foto barcode, scanner USB, atau ketik barcode.');
   try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     if (!overlay.isConnected) return closeCamera();
     track('camera_open', mode);
-    const F = ZXing.BarcodeFormat, hints = new Map([[ZXing.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128]], [ZXing.DecodeHintType.TRY_HARDER, true]]);
-    const reader = new ZXing.MultiFormatReader(); reader.setHints(hints);
-    const video = $('#scanVideo'); video.srcObject = cameraStream; await video.play();
-    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true }), stream = cameraStream;
-    let prev = '', seen = 0;
+    const stream = cameraStream, cam = stream.getVideoTracks()[0];
+    const caps = cam.getCapabilities?.() || {};
+    const set = c => cam.applyConstraints({ advanced: [c] }).catch(() => {});
+    const autofocus = () => caps.focusMode?.includes('continuous') && set({ focusMode: 'continuous' });
+    autofocus();
+    if (caps.torch) { let on = false; const t = $('#torchBtn'); t.hidden = false; t.onclick = () => { on = !on; set({ torch: on }); t.textContent = on ? 'Senter mati' : 'Senter'; }; }
+    if (caps.zoom?.max >= 1.5) {
+      let z = 0; const levels = [...new Set([1, 2, 3].map(x => Math.min(caps.zoom.max, Math.max(caps.zoom.min, x))))], zb = $('#zoomBtn');
+      zb.hidden = false; zb.onclick = () => { z = (z + 1) % levels.length; set({ zoom: levels[z] }); zb.textContent = `Zoom ${levels[z]}×`; };
+    }
+    const video = $('#scanVideo'); video.srcObject = stream; await video.play();
+    video.onclick = async () => { // ketuk untuk fokus ulang
+      if (caps.focusMode?.includes('single-shot')) await set({ focusMode: 'single-shot' });
+      setTimeout(autofocus, 1200);
+    };
+    const decode = await makeDecoder();
+    let prev = '', seen = 0, turn = 0;
     const found = code => {
       const now = Date.now(), same = code === prev && now - seen < 1500;
       prev = code; seen = now;
@@ -464,19 +520,17 @@ async function startCamera(mode) {
       scanned(mode, code);
       const p = productByCode(code); $('#scanMsg').textContent = p ? `Terbaca: ${pname(p)}` : `Tidak terdaftar: ${code}`;
     };
-    const detect = () => {
+    const detect = async () => {
       if (cameraStream !== stream) return;
       if (video.videoWidth) {
-        canvas.width = video.videoWidth; canvas.height = video.videoHeight; ctx.drawImage(video, 0, 0);
-        let code = '';
-        try { code = reader.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(canvas)))).getText(); }
-        catch { /* belum ada barcode pada bingkai ini */ }
-        if (code) found(code);
+        // bergantian: seluruh bingkai, lalu bagian tengah (barcode kecil)
+        const code = await decode(video, video.videoWidth, video.videoHeight, turn++ % 2 ? .6 : 1);
+        if (code && cameraStream === stream) found(code);
       }
-      if (cameraStream === stream) cameraTimer = setTimeout(detect, 180);
+      if (cameraStream === stream) cameraTimer = setTimeout(detect, 140);
     };
     detect();
-  } catch (e) { closeCamera(); problem('Tidak dapat membuka kamera: ' + (e.name === 'NotAllowedError' ? 'izin ditolak' : e.message)); }
+  } catch (e) { stopStream(); problem('Tidak dapat membuka kamera: ' + (e.name === 'NotAllowedError' ? 'izin ditolak' : e.message) + '. Coba Foto barcode.'); }
 }
 function closeM() { closeCamera(); $('#M').innerHTML = ''; }
 

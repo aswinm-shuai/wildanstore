@@ -207,6 +207,15 @@ with sync_playwright() as p:
         check(f'{fmt}: kamera berhenti saat ditutup', cp.evaluate('cameraStream===null'))
         cb.close()
 
+
+    # Foto barcode (tanpa kamera langsung), dengan foto miring dan terbalik
+    pb = p.chromium.launch(); pg = pb.new_context(bypass_csp=True, viewport={'width': 390, 'height': 780}).new_page(); watch(pg); pg.goto(URL)
+    pg.fill('[name=email]', 'owner@toko.test'); pg.fill('[name=password]', 'rahasia1'); pg.click('button:has-text("Masuk")'); pg.wait_for_selector('#main')
+    nav(pg, 'pos'); pg.evaluate('S.c=[]')
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', f'{TMP}/EAN13.png', '-vf', 'scale=500:-2,pad=2000:1500:700:600:white,rotate=PI+0.08:fillcolor=white', '-frames:v', '1', f'{TMP}/foto.jpg'], check=True)
+    pg.evaluate("startCamera('pos')"); pg.wait_for_selector('#scanFile', state='attached'); pg.set_input_files('#scanFile', f'{TMP}/foto.jpg'); pg.wait_for_timeout(2500)
+    check('Foto barcode (kecil, terbalik, miring) terbaca', pg.evaluate('S.c.length') == 1)
+    pb.close()
 check('Tidak ada error JavaScript di konsol', not errors, str(errors[:4]))
 srv and srv.terminate()
 print(f'\n{sum(r[1] for r in results)}/{len(results)} PASS; screenshot di {SHOTS}')

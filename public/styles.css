@@ -484,3 +484,7 @@ summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
   .mb, .mb .sheet { position: static; overflow: visible; max-height: none; background: none; }
   #app, #petals, #ts { display: none; }
 }
+
+.scanvideo { max-height: 45vh; }
+.photobtn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 12px; cursor: pointer; margin: 0; }
+#cameraOverlay [hidden] { display: none; }
