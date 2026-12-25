@@ -274,7 +274,7 @@ test('satuan: pilihan tetap, konversi otomatis, harga per satuan jual, gram -> k
   assert.equal((await owner.act('product.save', { ...d, alt: { ngawur: 2 } })).status, 400);
   assert.equal((await owner.act('product.save', d)).status, 200);
   let p = await find();
-  const early = await sale(owner, [line(p, 500, 'gram', 16)]);
+  const early = await sale(owner, [line(p, 500, 'gram', 16000)]);
   assert.equal(early.status, 200, early.body.error);
   const r = await owner.act('product.save', { ...d, id: p.id, u: 'kg', alt: { gram: 999, karung: 25 }, altp: { karung: 380000 }, min: 1 });
   assert.equal(r.status, 200, r.body.error);
@@ -330,4 +330,18 @@ test('skenario beras: modal rata-rata, harga kemasan, ongkir, batal, riwayat', a
   assert.equal((await get('Beras Naga')).buy, 12);
   const bk = (await owner('GET', '/api/backup')).body; delete bk.costlog;
   assert.equal((await owner('POST', '/api/restore', { data: bk })).status, 200, 'backup lama tanpa riwayat modal');
+});
+
+test('kasir: harga diambil dari produk, bukan dari kiriman atau harga khusus gram', async () => {
+  const d = { code: '', name: 'Beras Kasir', variant: '1 kg', u: 'gram', alt: { kg: 1000 }, altp: { kg: 25000 }, cat: 'Sembako', min: 0, stock: 100000, stockCost: 1200000, pack: { q: 1, u: 'kg', price: 13000 } };
+  assert.equal((await owner.act('product.save', d)).status, 200);
+  const p = (await owner.state()).products.find(x => x.name === 'Beras Kasir');
+  assert.equal(p.sell, 13); assert.deepEqual(p.altp, {}, 'satuan ukur tidak menyimpan harga sendiri');
+  assert.equal((await sale(owner, [line(p, 250, 'gram', 25000)])).status, 409);
+  for (const [q, u, total] of [[100, 'gram', 1300], [250, 'gram', 3250], [500, 'gram', 6500], [750, 'gram', 9750], [1000, 'gram', 13000], [1, 'kg', 13000], [2, 'kg', 26000]]) {
+    const r = await sale(owner, [{ pid: p.id, u, q }]);
+    assert.equal(r.status, 200, r.body.error);
+    const s = (await owner.state()).sales.find(x => x.id === r.body.result.id);
+    assert.equal(s.total, total, `${q} ${u}`);
+  }
 });

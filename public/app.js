@@ -345,7 +345,7 @@ function cl(m) {
   if (!r.length) return '<div class="empty">Barang tidak ditemukan</div>';
   return r.slice(0, 60).map(p => `<button class="prod ${m === 's' && p.stock <= 0 ? 'out' : ''}" onclick="addC('${m}','${p.id}')">${thumb(p)}<span class="nm">${esc(pname(p))}</span><b>${m === 's' ? sellTag(p) : `Modal ${rpx(p.buy * (BIG[p.u] ? 1000 : 1))} / ${esc(BIG[p.u] || p.u)}`}</b><small class="m">${p.stock <= 0 ? 'Stok habis' : `Stok ${qt(p.stock)} ${esc(p.u)}`}</small></button>`).join('') + (r.length > 60 ? `<p class="m">Menampilkan 60 dari ${r.length}. Ketik untuk mempersempit.</p>` : '');
 }
-const C = m => m === 's' ? S.c : S.pc, defPr = (m, p, u) => (m === 's' && p.altp?.[u]) || Math.round((m === 's' ? p.sell : p.buy) * fac(p, u) * 1e6) / 1e6;
+const C = m => m === 's' ? S.c : S.pc, defPr = (m, p, u) => (m === 's' && !metric(u, p.u) && p.altp?.[u]) || Math.round((m === 's' ? p.sell : p.buy) * fac(p, u) * 1e6) / 1e6;
 const lt = i => i.total !== undefined ? +i.total || 0 : i.amt || Math.round(i.q * i.pr); // total satu baris
 const subtotal = m => sum(C(m).map(lt));
 const total = () => Math.max(0, subtotal('s') - (+S.pay.disc || 0));
@@ -375,9 +375,11 @@ function addC(m, pid) {
 function upd(m, i, f, v) {
   const it = C(m)[i], p = P(it.pid);
   delete it.amt;
-  if (f === 'u') { it.u = v; if (m === 's') it.pr = defPr(m, p, v); }
+  if (f === 'u') {
+    it.u = v; if (m === 's') it.pr = defPr(m, p, v);
+  }
   else if (f === 'total') it.total = String(v).trim() === '' ? '' : Math.max(0, Math.round(+rpn(v) || 0));
-  else it[f] = Math.max(0, +(f === 'q' ? qn(v) : rpn(v)) || 0);
+  else it[f] = Math.max(0, +qn(v) || 0);
   drawCart(m);
 }
 const step = (m, i, d) => { const it = C(m)[i]; const n = it.q + d * (SMALL.includes(it.u) ? 50 : 1); if (n <= 0) return rem(m, i); upd(m, i, 'q', Math.round(n * 1000) / 1000); };
@@ -403,14 +405,26 @@ function payInput(k, v) {
   if (k === 'disc') { $('#tot').textContent = rp(total()); $('#pd').placeholder = total(); $('#cartbar').innerHTML = cartBar(); }
   change();
 }
+/** Harga keranjang selalu mengikuti data produk, termasuk keranjang yang tersimpan sebelum harga diubah. */
+function reprice() {
+  S.c = S.c.filter(i => P(i.pid) && U(P(i.pid))[i.u]);
+  const seen = {}; // barang + satuan sama = satu baris
+  S.c = S.c.filter(i => {
+    const x = seen[`${i.pid}|${i.u}`];
+    if (!x) return seen[`${i.pid}|${i.u}`] = i;
+    x.q = Math.round((x.q + i.q) * 1000) / 1000; delete x.amt; return false;
+  });
+  for (const i of S.c) { const pr = defPr('s', P(i.pid), i.u); if (pr !== i.pr) { i.pr = pr; delete i.amt; } }
+}
 function cartHTML(m) {
+  if (m === 's') reprice();
   const c = C(m), sale = m === 's';
   const head = `<div class="row sp"><b>${sale ? 'Keranjang' : 'Daftar Pengadaan'}</b>${sale ? '<button class="b2 closesheet" onclick="sheet(false)">Tutup</button>' : ''}</div>`;
   if (!c.length) return head + '<div class="empty">Belum ada item. Pilih atau scan barang.</div>';
   const lines = c.map((i, k) => { const p = P(i.pid); if (!p) return ''; return `<div class="line"><div class="row sp"><b>${esc(pname(p))}</b><button class="b2 bs" onclick="rem('${m}',${k})" aria-label="Hapus ${esc(p.name)}">✕</button></div>
     <div class="row"><div class="qty"><button class="b2" onclick="step('${m}',${k},-1)" aria-label="Kurangi">−</button><input type="text" inputmode="decimal" value="${i.q}" onchange="upd('${m}',${k},'q',this.value)" aria-label="Jumlah"><button class="b2" onclick="step('${m}',${k},1)" aria-label="Tambah">+</button></div>
     <select onchange="upd('${m}',${k},'u',this.value)" aria-label="Satuan">${Object.keys(U(p)).map(u => `<option ${u === i.u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
-    ${sale ? `<input class="price" type="text" inputmode="decimal" value="${String(i.pr).replace('.', ',')}" onchange="upd('${m}',${k},'pr',this.value)" aria-label="Harga satuan"><span class="sub">${rp(lt(i))}</span></div>`
+    ${sale ? `<span class="price">${rpx(i.pr)} / ${esc(i.u)}</span><span class="sub">${rp(lt(i))}</span></div>`
       : `</div><label>Total harga pembelian (Rp)<input class="buytotal" type="text" inputmode="numeric" value="${i.total}" onchange="upd('${m}',${k},'total',this.value)"></label>${i.total !== '' && i.q > 0 ? `<small class="m">= ${rpx(i.total / i.q)} per ${esc(i.u)}</small>` : ''}`}${sale && SMALL.includes(i.u) ? `<div class="row weigh">${[250, 500, 1000].map(v => `<button type="button" class="b2 bs" onclick="upd('${m}',${k},'q',${v})">${v === 1000 ? '1 ' + BIG[i.u] : v + ' ' + i.u}</button>`).join('')}<input class="byrp" type="text" inputmode="numeric" placeholder="Beli senilai Rp…" value="${i.amt || ''}" onchange="byMoney('${m}',${k},this.value)" aria-label="Beli senilai rupiah"></div>` : ''}${WEIGHED.includes(i.u.toLowerCase()) ? `<div class="row weigh">${[['¼', .25], ['½', .5], ['1', 1], ['2', 2]].map(([t, v]) => `<button type="button" class="b2 bs" onclick="upd('${m}',${k},'q',${v})">${t} ${esc(i.u)}</button>`).join('')}${sale ? `<input class="byrp" type="text" inputmode="numeric" placeholder="Beli senilai Rp…" value="${i.amt || ''}" onchange="byMoney('${m}',${k},this.value)" aria-label="Beli senilai rupiah">` : ''}</div>` : ''}</div>`; }).join('');
   if (!sale) return head + lines + `<label>Biaya tambahan, mis. ongkir (opsional)<input type="text" inputmode="numeric" value="${S.pur.extra || ''}" onchange="S.pur.extra=Math.max(0,Math.round(+rpn(this.value)||0));drawCart('p')"></label><h3>Total: ${rp(subtotal(m) + (S.pur.extra || 0))}</h3><label>Supplier<select id="su" onchange="S.pur.sup=this.value">${opts([['', 'Pilih supplier'], ...db.sup.map(x => [x.name, x.name])], S.pur.sup)}</select></label><label>Pembayaran<select onchange="S.pur.py=this.value">${opts([['Tunai', 'Tunai'], ['Utang', 'Utang']], S.pur.py)}</select></label><label>Jatuh tempo (utang)<input type="date" value="${S.pur.due}" onchange="S.pur.due=this.value"></label><button class="b1 wide" onclick="buy()">Konfirmasi Pengadaan</button>`;
   const t = total(), paid = S.pay.paid === '' ? t : +S.pay.paid;
@@ -432,7 +446,9 @@ function checkout() {
     if (paid < total() && !S.pay.cus) { track('sale_fail', 'pembayaran kurang'); throw Error('Pembayaran kurang. Pilih pelanggan bila dicatat sebagai utang.'); }
     // ID permintaan tetap sama saat dicoba ulang, sehingga transaksi tidak tercatat dua kali.
     S.req ||= uid();
-    const r = await run('sale.checkout', { req: S.req, items: S.c, paid, discount: +S.pay.disc || 0, method: S.pay.method, cus: S.pay.cus });
+    let r;
+    try { r = await run('sale.checkout', { req: S.req, items: S.c, paid, discount: +S.pay.disc || 0, method: S.pay.method, cus: S.pay.cus }); }
+    catch (e) { await refresh(); render(); throw e; } // ambil harga & stok terbaru
     S.req = ''; S.c = []; S.pay = { cus: '', method: 'Tunai', paid: '', disc: '' }; S.sheet = false;
     try { sessionStorage.removeItem('wjw_cart'); } catch { /* opsional */ }
     render(); receipt(r.id); success(`${r.no} berhasil`);
@@ -626,7 +642,7 @@ function receipt(id) {
   const s = db.sales.find(x => x.id === id), w = window._w || '58';
   const debt = s.total - s.paid;
   const t = [db.shop.name, db.shop.addr, `${s.no} ${tm(s.date)}`, `Kasir: ${s.by}`, '--------------------',
-    ...s.items.map(i => `${i.name} ${P(i.pid)?.variant || ''}\n ${qt(i.q)} ${i.u} x ${rp(i.pr)} = ${rp(lt(i))}`), '--------------------',
+    ...s.items.map(i => `${i.name} ${P(i.pid)?.variant || ''}\n ${qt(i.q)} ${i.u} x ${rpx(i.pr)} = ${rp(lt(i))}`), '--------------------',
     s.discount ? `Diskon : ${rp(s.discount)}` : null, `Total  : ${rp(s.total)}`, `Bayar  : ${rp(s.pay)} (${s.method})`, `Kembali: ${rp(Math.max(0, s.pay - s.total))}`,
     debt > 0 ? `Sisa utang: ${rp(debt)} (${s.cus})` : null, s.st !== 'ok' ? '*** DIBATALKAN ***' : null, 'Terima kasih!'].filter(x => x !== null && x !== '').join('\n');
   window._rt = t; window._rn = s.no;
@@ -687,6 +703,7 @@ function syncUnits() {
     row.querySelector('.uf-l').textContent = `1 ${name} = … ${std}`;
     if (auto) inp.value = auto; else if (inp.readOnly) inp.value = '';
     inp.readOnly = !!auto;
+    const own = row.querySelector('.up'); own.parentNode.hidden = !!auto; if (auto) own.value = '';
     const f = +qn(inp.value), sell = packSell();
     row.querySelector('.up').placeholder = f > 0 && sell > 0 ? `otomatis ${qt6(Math.round(sell * f * 100) / 100)}` : 'otomatis';
   });

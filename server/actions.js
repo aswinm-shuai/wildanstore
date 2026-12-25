@@ -74,6 +74,9 @@ function parsePack(v, std, alt) {
   if (!(q > 0)) fail('Isi kemasan harus lebih dari 0');
   return { pack: { q, u, price }, sell: price / (q * f) };
 }
+/** Harga jual 1 satuan `u`. Satuan ukur (gram, kg, ml, ...) selalu diturunkan dari harga kemasan;
+ *  harga khusus hanya berlaku untuk kemasan seperti karung atau dus. */
+const unitPrice = (p, u) => Math.round(((!metric(u, p.u) && JSON.parse(p.altp)[u]) || p.sell * factor(p, u)) * 1e6) / 1e6;
 function nextNo(db, key, prefix) {
   const n = getMeta(db, key, 0) + 1;
   setMeta(db, key, n);
@@ -91,10 +94,10 @@ function parseAlt(v, base, known) {
   return out;
 }
 /** Harga jual khusus per satuan. Kosong = dihitung dari harga satuan standar. */
-function parsePrices(v, alt) {
+function parsePrices(v, alt, base) {
   const out = {};
   for (const [n, pr] of Object.entries(v || {}))
-    if (Object.hasOwn(alt, n) && pr !== '' && Number(pr) !== 0) out[n] = num(pr, `Harga ${n}`);
+    if (Object.hasOwn(alt, n) && !metric(n, base) && pr !== '' && Number(pr) !== 0) out[n] = num(pr, `Harga ${n}`);
   return out;
 }
 /** Ganti satuan standar (mis. gram -> kg): stok dan seluruh riwayat jumlah ikut dikonversi. */
@@ -153,7 +156,7 @@ def('product.save', ['gudang'], (db, d, u) => {
   const alt = parseAlt(d.alt, unit, known);
   const o = {
     code: str(d.code, 64) || (old ? old.code : 'WJW' + crypto.randomBytes(4).toString('hex').toUpperCase()), name: need(d.name, 'Nama'), brand: str(d.brand, 60), variant: str(d.variant, 60),
-    cat: str(d.cat, 60), u: unit, alt, altp: parsePrices(d.altp ?? (old ? JSON.parse(old.altp) : {}), alt), buy: 0, sell: 0, pack: null,
+    cat: str(d.cat, 60), u: unit, alt, altp: parsePrices(d.altp ?? (old ? JSON.parse(old.altp) : {}), alt, unit), buy: 0, sell: 0, pack: null,
     min: num(d.min, 'Stok minimum'), sku: str(d.sku, 40) || (old ? old.sku : 'SKU-' + crypto.randomBytes(4).toString('hex').toUpperCase()),
   };
   if (d.pack) Object.assign(o, parsePack(d.pack, unit, alt));
@@ -232,17 +235,17 @@ def('sale.checkout', ['kasir'], (db, d, u) => {
   if (done) return { id: done.id, no: done.no, repeated: true }; // klik ganda / kirim ulang
   if (!Array.isArray(d.items) || !d.items.length) fail('Keranjang kosong');
   if (d.items.length > 200) fail('Terlalu banyak item');
-  const need_ = {}, overrides = [];
+  const need_ = {};
   const items = d.items.map(c => {
     const p = product(db, c.pid);
     if (p.off) fail(`${p.name} sudah nonaktif`);
     const q = num(c.q, `Jumlah ${p.name}`);
     if (!(q > 0)) fail('Jumlah harus lebih dari 0');
-    const f = factor(p, c.u), pr = num(c.pr, `Harga ${p.name}`), bq = r3(q * f);
+    const f = factor(p, c.u), pr = unitPrice(p, c.u), bq = r3(q * f);
     if (!(bq > 0)) fail('Jumlah terlalu kecil');
     need_[p.id] = r3((need_[p.id] || 0) + bq);
-    const list = JSON.parse(p.altp)[c.u] ?? p.sell * f;
-    if (Math.abs(pr - list) * q > 1) overrides.push(`${p.name} ${r3(list)}→${r3(pr)}`);
+    // harga yang tampil di keranjang harus sama dengan harga produk saat ini
+    if (c.pr !== undefined && Math.abs(num(c.pr, `Harga ${p.name}`) - pr) * q > 1) fail(`Harga ${p.name} sudah berubah. Periksa keranjang lalu bayar lagi.`, 409);
     const line = { pid: p.id, name: p.name, cat: p.cat, u: c.u, q, pr, bq, cost: p.buy };
     if (c.amt) { // penjualan senilai uang: selisih dengan berat x harga paling banyak 1/1000 satuan
       const amt = Math.round(num(c.amt, `Nominal ${p.name}`, 1));
@@ -272,7 +275,6 @@ def('sale.checkout', ['kasir'], (db, d, u) => {
   items.forEach(i => move(db, i.pid, 'Penjualan', -i.bq, no, '', u.name));
   if (paid < total) db.prepare("INSERT INTO debts VALUES(?,'piutang',?,?,?,?,0,'','open')").run(uid(), cus, no, id, total - paid);
   log(db, 'sale_ok', u.name, `${no} total ${total}`);
-  if (overrides.length) log(db, 'price_override', u.name, `${no}: ${overrides.join(', ')}`);
   return { id, no };
 });
 def('sale.void', ['kasir'], (db, d, u) => {

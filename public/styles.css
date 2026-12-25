@@ -497,3 +497,4 @@ summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
 #urows .urow{align-items:flex-end;flex-wrap:wrap;margin-bottom:8px}
 #urows .urow label{min-width:110px;margin:0}
 #urows input[readonly]{opacity:.6}
+#urows .urow label[hidden]{display:none}
