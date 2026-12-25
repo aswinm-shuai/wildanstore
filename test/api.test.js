@@ -65,6 +65,7 @@ test('akun & peran: validasi tampil, hak akses dibatasi di server', async () => 
   await gudang('POST', '/api/login', { email: 'g@toko.test', password: 'rahasia1' });
   const k = await kasir.state(), g = await gudang.state();
   assert.ok(k.products.every(p => p.buy === undefined));
+  assert.equal(k.costs.length, 0);
   assert.equal(g.sales.length + g.debts.length + g.users.length, 0);
   assert.equal((await kasir.act('product.save', {})).status, 403);
   assert.equal((await gudang.act('sale.checkout', {})).status, 403);
@@ -286,4 +287,47 @@ test('satuan: pilihan tetap, konversi otomatis, harga per satuan jual, gram -> k
   await owner.act('stock.adjust', { id: p.id, mode: 'set', q: 30, why: 'uji' });
   assert.equal((await sale(owner, [line(p, 1, 'karung', 380000), line(p, 500, 'gram', 16)])).status, 200);
   assert.equal((await find()).stock, 4.5);
+});
+
+test('skenario beras: modal rata-rata, harga kemasan, ongkir, batal, riwayat', async () => {
+  const get = async name => (await owner.state()).products.find(x => x.name === name);
+  const base = { code: '', u: 'gram', alt: { karung: 60000 }, cat: 'Sembako', min: 0, stock: 0, pack: { q: 1, u: 'kg', price: 20000 } };
+  assert.equal((await owner.act('product.save', { ...base, name: 'Beras Naga' })).status, 200);
+  let p = await get('Beras Naga');
+  assert.equal(p.sell, 20); assert.equal(p.buy, 0);
+  await owner.act('person.save', { kind: 'sup', name: 'Sup Beras' });
+  const buy = (items, extra = 0, id = req()) => owner.act('purchase.create', { req: id, sup: 'Sup Beras', pay: 'Tunai', extra, items });
+  assert.equal((await buy([{ pid: p.id, u: 'karung', q: 1, total: 720000 }])).status, 200);
+  p = await get('Beras Naga'); assert.equal(p.stock, 60000); assert.equal(p.buy, 12);
+  const same = req();
+  const second = await buy([{ pid: p.id, u: 'kg', q: 40, total: 520000 }], 0, same);
+  assert.equal((await buy([{ pid: p.id, u: 'kg', q: 40, total: 520000 }], 0, same)).body.result.repeated, true);
+  p = await get('Beras Naga'); assert.equal(p.stock, 100000); assert.equal(p.buy, 12.4);
+  // batal pengadaan kedua: modal dan stok kembali persis
+  assert.equal((await owner.act('purchase.void', { id: second.body.result.id })).status, 200);
+  p = await get('Beras Naga'); assert.equal(p.stock, 60000); assert.equal(p.buy, 12);
+  await buy([{ pid: p.id, u: 'kg', q: 40, total: 520000 }]);
+  const r = await sale(owner, [line(p, 250, 'gram', 20)], { paid: 5000 });
+  assert.equal(r.status, 200, r.body.error);
+  let st = await owner.state(); const s = st.sales.find(x => x.id === r.body.result.id);
+  assert.equal(s.total, 5000); assert.equal(s.hpp, 3100); assert.equal((await get('Beras Naga')).stock, 99750);
+  // harga jual berubah: modal tetap; transaksi lama tetap
+  assert.equal((await owner.act('product.save', { ...base, id: p.id, name: 'Beras Naga', buy: 999, pack: { q: 1, u: 'kg', price: 22000 } })).status, 200);
+  p = await get('Beras Naga'); assert.equal(p.sell, 22); assert.equal(p.buy, 12.4);
+  assert.equal((await buy([{ pid: p.id, u: 'kg', q: -1, total: 1 }])).status, 400);
+  assert.equal((await buy([{ pid: p.id, u: 'kg', q: 1, total: -1 }])).status, 400);
+  // ongkir dibagi sesuai nilai barang; stok habis -> modal mengikuti pembelian terbaru
+  await owner.act('stock.adjust', { id: p.id, mode: 'set', q: 0, why: 'uji' });
+  await owner.act('product.save', { ...base, name: 'Gula Uji', alt: {}, stock: 1000, stockCost: 15000 });
+  const g = await get('Gula Uji'); assert.equal(g.buy, 15);
+  assert.equal((await buy([{ pid: p.id, u: 'kg', q: 10, total: 130000 }, { pid: g.id, u: 'kg', q: 1, total: 13000 }], 11000)).status, 200);
+  assert.equal((await get('Beras Naga')).buy, 14); assert.equal((await get('Gula Uji')).buy, (15000 + 14000) / 2000);
+  st = await owner.state();
+  assert.equal(st.sales.find(x => x.id === r.body.result.id).hpp, 3100);
+  assert.ok(st.costs.some(c => c.pid === p.id && c.new === 12.4));
+  assert.equal((await gudang.act('cost.fix', { id: p.id, total: 1, why: 'x' })).status, 403);
+  assert.equal((await owner.act('cost.fix', { id: p.id, total: 120000, why: 'salah ketik' })).status, 200);
+  assert.equal((await get('Beras Naga')).buy, 12);
+  const bk = (await owner('GET', '/api/backup')).body; delete bk.costlog;
+  assert.equal((await owner('POST', '/api/restore', { data: bk })).status, 200, 'backup lama tanpa riwayat modal');
 });

@@ -12,6 +12,7 @@ const METRIC = { kg: ['berat', 1000], ons: ['berat', 100], gram: ['berat', 1], l
 /** 1 satuan `a` = berapa satuan `b`. 0 bila tidak bisa dihitung otomatis. */
 const metric = (a, b) => METRIC[a] && METRIC[b] && METRIC[a][0] === METRIC[b][0] ? METRIC[a][1] / METRIC[b][1] : 0;
 const qt = n => (Math.round((n || 0) * 1000) / 1000).toLocaleString('id-ID');
+const rpx = n => 'Rp\u00a0' + (+n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
 const qt6 = n => (+n).toLocaleString('id-ID', { maximumFractionDigits: 6 });
 const dt = i => new Date(i).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' });
 const tm = i => new Date(i).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
@@ -60,7 +61,14 @@ addEventListener('unhandledrejection', e => track('client_error', e.reason?.mess
 
 function toast(m, t) { const d = document.createElement('div'); d.className = t || ''; d.textContent = m; $('#ts').append(d); while ($('#ts').children.length > 2) $('#ts').firstChild.remove(); setTimeout(() => d.remove(), 3500); }
 
-const P = id => db.products.find(p => p.id === id), U = p => ({ [p.u]: 1, ...(p.alt || {}) }), fac = (p, u) => U(p)[u] || 1;
+const family = std => Object.fromEntries(Object.keys(METRIC).map(u => [u, metric(u, std)]).filter(x => x[1]));
+const BIG = { gram: 'kg', ml: 'liter' }; // satuan kecil ditampilkan juga per kg / liter
+const SMALL = ['gram', 'ml'];
+/** Harga per satuan standar yang mudah dibaca, mis. "Rp12.400 / kg · Rp12,4 / gram". */
+const perUnit = (p, v) => BIG[p.u] ? `${rpx(v * 1000)} / ${BIG[p.u]}<br><small class="m">${rpx(v)} / ${esc(p.u)}</small>` : `${rpx(v)} / ${esc(p.u)}`;
+const packOf = p => p.pack || (BIG[p.u] ? { q: 1, u: BIG[p.u], price: Math.round(p.sell * 1000) } : { q: 1, u: p.u, price: p.sell });
+const sellTag = p => { const k = packOf(p); return `${rpx(k.price)} / ${qt(k.q)} ${esc(k.u)}`; };
+const P = id => db.products.find(p => p.id === id), U = p => ({ ...family(p.u), ...(p.alt || {}), [p.u]: 1 }), fac = (p, u) => U(p)[u] || 1;
 const act = () => db.products.filter(p => !p.off);
 const okS = () => db.sales.filter(s => s.st === 'ok');
 const stat = p => p.stock <= 0 ? 'habis' : p.stock <= p.min ? 'menipis' : 'aman';
@@ -212,6 +220,7 @@ function report() {
   }));
   return { rg, sales, prod, cat };
 }
+const purDetail = x => x.items.map(i => `${esc(i.name || P(i.pid)?.name)} ${qt(i.q)} ${esc(i.u)} · ${rp(i.total ?? i.q * i.pr)}`).join('<br>') + (sum(x.items.map(i => i.extra || 0)) ? `<br><small class="m">Biaya tambahan ${rp(sum(x.items.map(i => i.extra || 0)))}</small>` : '');
 const pname = p => p.name + (p.variant ? ` ${p.variant}` : '');
 const prodRank = prod => Object.values(prod).sort((a, b) => b.o - a.o).slice(0, 10).map(p => [`${p.name} ${p.size}`, p.o, `${qt(p.q)} ${p.u} · ${rp(p.o)}`]);
 
@@ -238,7 +247,7 @@ const V = {
     <div id="cart" class="card cartbox ${S.sheet ? 'open' : ''}">${cartHTML('s')}</div></div><button id="cartbar" class="b1 cartbar" onclick="sheet(true)">${cartBar()}</button>`;
   },
   pur() {
-    return `<div class="pos"><div>${catalog('p')}</div><div id="cart" class="card cartbox static">${cartHTML('p')}</div></div><h3>Riwayat Pengadaan</h3><div class="card">${tbl(['No', 'Tanggal', 'Supplier', 'Total', 'Bayar', 'Status', 'Aksi'], db.pur.slice().reverse().slice(0, 50).map(x => [esc(x.no), dt(x.date), esc(x.sup), rp(x.total), x.pay, x.st, x.st === 'ok' ? `<button class="b2 bs" onclick="voidP('${x.id}')">Batalkan</button>` : '-']))}</div>`;
+    return `<div class="pos"><div>${catalog('p')}</div><div id="cart" class="card cartbox static">${cartHTML('p')}</div></div><h3>Riwayat Pengadaan</h3><div class="card">${tbl(['No', 'Tanggal', 'Supplier', 'Rincian', 'Total', 'Bayar', 'Status', 'Aksi'], db.pur.slice().reverse().slice(0, 50).map(x => [esc(x.no), dt(x.date), esc(x.sup), purDetail(x), rp(x.total), x.pay, x.st, x.st === 'ok' ? `<button class="b2 bs" onclick="voidP('${x.id}')">Batalkan</button>` : '-']))}</div>`;
   },
   hist() {
     return `<input placeholder="Cari nomor atau pelanggan" value="${esc(S.q)}" oninput="S.q=this.value;$('#tb').innerHTML=histTbl()" aria-label="Cari transaksi"><div class="card" id="tb">${histTbl()}</div>`;
@@ -278,7 +287,9 @@ const V = {
     <button class="b2" onclick="exportCsv()">Unduh CSV (Excel)</button></div>` + kpi(cards) +
       `<div class="card"><div class="row sp"><b>Penjualan ${G[f.gran]}</b><select class="auto" aria-label="Skala grafik" ${set('gran')}>${opts([['day', 'Harian'], ['week', 'Mingguan'], ['month', 'Bulanan']], f.gran)}</select></div>${bars(series(sales, f.gran, s => s.rev))}<b>Tren jumlah transaksi</b>${bars(series(sales, f.gran, () => 1), false)}</div>
     <div class="two"><div class="card"><b>Penjualan per kategori</b>${hbars(Object.entries(cat).sort((a, b) => b[1] - a[1]).map(([n, v]) => [n, v, rp(v)]))}</div><div class="card"><b>Produk paling laris</b>${hbars(prodRank(prod))}</div></div>
-    <div class="two"><div class="card"><b>Produk paling tidak laku</b>${tbl(['Produk', 'Terjual', 'Stok'], least.map(x => [esc(x[0]), `${qt(x[1])} ${esc(x[2])}`, qt(x[3])]))}</div><div class="card"><b>Stok menipis</b>${tbl(['Produk', 'Stok', 'Minimum'], low.map(p => [esc(pname(p)), `${qt(p.stock)} ${esc(p.u)}`, qt(p.min)]))}</div></div>` + activityHTML();
+    <div class="two"><div class="card"><b>Produk paling tidak laku</b>${tbl(['Produk', 'Terjual', 'Stok'], least.map(x => [esc(x[0]), `${qt(x[1])} ${esc(x[2])}`, qt(x[3])]))}</div><div class="card"><b>Stok menipis</b>${tbl(['Produk', 'Stok', 'Minimum'], low.map(p => [esc(pname(p)), `${qt(p.stock)} ${esc(p.u)}`, qt(p.min)]))}</div></div>` +
+      `<div class="card"><b>Riwayat pengadaan</b>${tbl(['No', 'Tanggal', 'Supplier', 'Rincian', 'Total', 'Status'], db.pur.filter(x => inR(x.date, rg) && x.items.some(i => (!f.pid || i.pid === f.pid) && (!f.cat || P(i.pid)?.cat === f.cat))).reverse().slice(0, 100).map(x => [esc(x.no), dt(x.date), esc(x.sup), purDetail(x), rp(x.total), x.st]))}</div>` +
+      `<div class="card"><b>Riwayat perubahan harga modal</b>${tbl(['Tanggal', 'Barang', 'Sebelum', 'Sesudah', 'Keterangan', 'Oleh'], db.costs.filter(c => P(c.pid) && inR(c.date, rg) && (!f.pid || c.pid === f.pid) && (!f.cat || P(c.pid).cat === f.cat)).slice(0, 100).map(c => [tm(c.date), esc(pname(P(c.pid))), perUnit(P(c.pid), c.old), perUnit(P(c.pid), c.new), esc([c.ref, c.note].filter(Boolean).join(' · ')), esc(c.by)]))}</div>` + activityHTML();
   },
   set() {
     const u = S.user, o = u.role === 'owner';
@@ -301,7 +312,7 @@ function filters(fn) {
 const match = (p, q) => [p.name, p.variant, p.brand, p.code, p.sku].join(' ').toLowerCase().includes(q.toLowerCase().trim());
 const filtered = () => db.products.filter(p => (S.stat === 'off' ? p.off : !p.off && (!S.stat || stat(p) === S.stat)) && (!S.cat || p.cat === S.cat) && match(p, S.q));
 function prodTbl() {
-  return `<p class="m">${filtered().length} barang</p>` + tbl(['Nama', 'SKU / Barcode', 'Kategori', 'Satuan', 'Modal', 'Jual', 'Stok', 'Aksi'], filtered().map(p => [`${thumb(p)} <b>${esc(pname(p))}</b> <small class="m">${esc(p.brand)}</small>${p.demo ? ' <span class="bd">demo</span>' : ''}`, `${esc(p.sku)}<br><small>${esc(p.code)}${p.code.startsWith('DEMO') || p.code.startsWith('WJW') ? ' (internal)' : ''}</small>`, esc(p.cat), `<b>${esc(p.u)}</b>${Object.entries(p.alt || {}).map(([k, v]) => `<br><small class="m">1 ${esc(k)} = ${qt6(v)} ${esc(p.u)}${p.altp?.[k] ? ` · ${rp(p.altp[k])}` : ''}</small>`).join('')}`, `${rp(p.buy)} <small class="m">/ ${esc(p.u)}</small>`, `${rp(p.sell)} <small class="m">/ ${esc(p.u)}</small>`, `${qt(p.stock)} ${esc(p.u)} ${badge(p)}`, `<button class="b2 bs" onclick="prodForm('${p.id}')">Edit</button> <button class="b2 bs" onclick="showBarcode('${p.id}')">Label</button> <button class="b2 bs" onclick="kartu('${p.id}')">Kartu</button> <button class="b2 bs" onclick="toggleP('${p.id}')">${p.off ? 'Aktifkan' : 'Nonaktifkan'}</button>`]));
+  return `<p class="m">${filtered().length} barang</p>` + tbl(['Nama', 'SKU / Barcode', 'Kategori', 'Satuan', 'Modal', 'Jual', 'Stok', 'Aksi'], filtered().map(p => [`${thumb(p)} <b>${esc(pname(p))}</b> <small class="m">${esc(p.brand)}</small>${p.demo ? ' <span class="bd">demo</span>' : ''}`, `${esc(p.sku)}<br><small>${esc(p.code)}${p.code.startsWith('DEMO') || p.code.startsWith('WJW') ? ' (internal)' : ''}</small>`, esc(p.cat), `<b>${esc(p.u)}</b>${Object.entries(p.alt || {}).map(([k, v]) => `<br><small class="m">1 ${esc(k)} = ${qt6(v)} ${esc(p.u)}${p.altp?.[k] ? ` · ${rp(p.altp[k])}` : ''}</small>`).join('')}`, perUnit(p, p.buy), `${sellTag(p)}<br><small class="m">${rpx(p.sell)} / ${esc(p.u)}</small>`, `${qt(p.stock)} ${esc(p.u)} ${badge(p)}`, `<button class="b2 bs" onclick="prodForm('${p.id}')">Edit</button> <button class="b2 bs" onclick="showBarcode('${p.id}')">Label</button> <button class="b2 bs" onclick="kartu('${p.id}')">Kartu</button> <button class="b2 bs" onclick="toggleP('${p.id}')">${p.off ? 'Aktifkan' : 'Nonaktifkan'}</button>`]));
 }
 function pecah(id) {
   const p = P(id), list = act().filter(x => x.id !== id).sort((a, b) => WEIGHED.includes(b.u.toLowerCase()) - WEIGHED.includes(a.u.toLowerCase()));
@@ -314,7 +325,13 @@ function pecah(id) {
   async d => { await run('stock.convert', { ...d, from: id }); toast('Stok eceran bertambah'); }, 'Pecah');
 }
 function stockTbl() {
-  return tbl(['Barang', 'Stok', 'Minimum', 'Nilai', 'Aksi'], filtered().map(p => [esc(pname(p)), `${qt(p.stock)} ${esc(p.u)} ${badge(p)}`, qt(p.min), rp(p.stock * p.buy), `<button class="b1 bs" onclick="adj('${p.id}','add')">+ Tambah</button> <button class="b2 bs" onclick="adj('${p.id}','sub')">− Kurangi</button> <button class="b2 bs" onclick="adj('${p.id}','set')">Sesuaikan</button> <button class="b2 bs" onclick="kartu('${p.id}')">Kartu</button>${p.stock > 0 && !WEIGHED.includes(p.u.toLowerCase()) ? ` <button class="b2 bs" onclick="pecah('${p.id}')">Pecah ke eceran</button>` : ''}`]));
+  return tbl(['Barang', 'Varian', 'Stok', 'Satuan', 'Modal rata-rata', 'Harga jual', 'Status', 'Minimum', 'Nilai', 'Aksi'], filtered().map(p => [esc(p.name), esc(p.variant) || '-', `${qt(p.stock)}${BIG[p.u] ? `<br><small class="m">${qt(p.stock / 1000)} ${BIG[p.u]}</small>` : ''}`, esc(p.u), perUnit(p, p.buy), sellTag(p), badge(p), qt(p.min), rp(p.stock * p.buy), `<button class="b1 bs" onclick="adj('${p.id}','add')">+ Tambah</button> <button class="b2 bs" onclick="adj('${p.id}','sub')">− Kurangi</button> <button class="b2 bs" onclick="adj('${p.id}','set')">Sesuaikan</button> <button class="b2 bs" onclick="kartu('${p.id}')">Kartu</button>${S.user.role === 'owner' && p.stock > 0 ? ` <button class="b2 bs" onclick="fixCost('${p.id}')">Koreksi modal</button>` : ''}${p.stock > 0 && !WEIGHED.includes(p.u.toLowerCase()) ? ` <button class="b2 bs" onclick="pecah('${p.id}')">Pecah ke eceran</button>` : ''}`]));
+}
+
+function fixCost(id) {
+  const p = P(id);
+  modal(`Koreksi modal: ${esc(pname(p))}`, [{ n: 'total', l: `Total modal untuk stok sekarang (${qt(p.stock)} ${esc(p.u)}), dalam Rp`, t: 'rp', v: Math.round(p.stock * p.buy), r: 1 }, { n: 'why', l: 'Alasan', r: 1 }],
+  async d => { await run('cost.fix', { ...d, id }); toast('Harga modal diperbarui'); });
 }
 
 /* ---------- katalog & keranjang ---------- */
@@ -326,10 +343,10 @@ function pickCat(m, el) { S.cat = el.dataset.c; $$('.chip').forEach(c => c.class
 function cl(m) {
   const r = act().filter(p => (!S.cat || p.cat === S.cat) && match(p, S.q));
   if (!r.length) return '<div class="empty">Barang tidak ditemukan</div>';
-  return r.slice(0, 60).map(p => `<button class="prod ${m === 's' && p.stock <= 0 ? 'out' : ''}" onclick="addC('${m}','${p.id}')">${thumb(p)}<span class="nm">${esc(pname(p))}</span><b>${rp(m === 's' ? p.sell : p.buy)}</b><small class="m">${p.stock <= 0 ? 'Stok habis' : `Stok ${qt(p.stock)} ${esc(p.u)}`}</small></button>`).join('') + (r.length > 60 ? `<p class="m">Menampilkan 60 dari ${r.length}. Ketik untuk mempersempit.</p>` : '');
+  return r.slice(0, 60).map(p => `<button class="prod ${m === 's' && p.stock <= 0 ? 'out' : ''}" onclick="addC('${m}','${p.id}')">${thumb(p)}<span class="nm">${esc(pname(p))}</span><b>${m === 's' ? sellTag(p) : `Modal ${rpx(p.buy * (BIG[p.u] ? 1000 : 1))} / ${esc(BIG[p.u] || p.u)}`}</b><small class="m">${p.stock <= 0 ? 'Stok habis' : `Stok ${qt(p.stock)} ${esc(p.u)}`}</small></button>`).join('') + (r.length > 60 ? `<p class="m">Menampilkan 60 dari ${r.length}. Ketik untuk mempersempit.</p>` : '');
 }
-const C = m => m === 's' ? S.c : S.pc, defPr = (m, p, u) => (m === 's' && p.altp?.[u]) || Math.round((m === 's' ? p.sell : p.buy) * fac(p, u) * 100) / 100;
-const lt = i => i.amt || Math.round(i.q * i.pr); // total satu baris
+const C = m => m === 's' ? S.c : S.pc, defPr = (m, p, u) => (m === 's' && p.altp?.[u]) || Math.round((m === 's' ? p.sell : p.buy) * fac(p, u) * 1e6) / 1e6;
+const lt = i => i.total !== undefined ? +i.total || 0 : i.amt || Math.round(i.q * i.pr); // total satu baris
 const subtotal = m => sum(C(m).map(lt));
 const total = () => Math.max(0, subtotal('s') - (+S.pay.disc || 0));
 function drawCart(m) {
@@ -341,10 +358,16 @@ const cartBar = () => `${icon('pos')}<span>${S.c.length} barang</span><b>${rp(to
 function sheet(on) { S.sheet = on; $('#cart').classList.toggle('open', on); }
 /** Menambah 1 barang. Mengembalikan false bila ditolak (stok tidak cukup). */
 function addC(m, pid) {
-  const p = P(pid), c = C(m), x = c.find(i => i.pid === pid && i.u === p.u);
+  const p = P(pid), c = C(m);
+  if (m === 'p') { // pengadaan: admin mengisi jumlah dan total harga
+    if (!c.some(i => i.pid === pid)) c.push({ pid, u: BIG[p.u] || p.u, q: 1, total: '' });
+    drawCart(m); toast(`${pname(p)} ditambahkan`); return true;
+  }
+  const x = c.find(i => i.pid === pid && i.u === p.u);
   // sisa stok di bawah 1 (mis. beras 0,5 kg) tetap bisa dijual
   const left = m === 's' ? Math.round((p.stock - sum(c.filter(i => i.pid === pid).map(i => i.q * fac(p, i.u)))) * 1000) / 1000 : 1;
-  const add = WEIGHED.includes(p.u.toLowerCase()) ? Math.min(1, left) : 1;
+  const k = packOf(p), pack = Math.round(k.q * fac(p, k.u) * 1000) / 1000; // gram/ml: sekali tekan = satu kemasan jual
+  const add = SMALL.includes(p.u) ? Math.min(pack, left) : WEIGHED.includes(p.u.toLowerCase()) ? Math.min(1, left) : 1;
   if (m === 's' && (add <= 0 || add > left + 1e-9)) { toast(p.stock <= 0 ? `${pname(p)}: stok habis` : `${pname(p)}: stok hanya ${qt(p.stock)} ${p.u}`, 'danger'); return false; }
   if (x) { x.q = Math.round((x.q + add) * 1000) / 1000; delete x.amt; } else c.push({ pid, u: p.u, q: add, pr: defPr(m, p, p.u) });
   drawCart(m); toast(`${pname(p)} ditambahkan`); return true;
@@ -352,10 +375,12 @@ function addC(m, pid) {
 function upd(m, i, f, v) {
   const it = C(m)[i], p = P(it.pid);
   delete it.amt;
-  if (f === 'u') { it.u = v; it.pr = defPr(m, p, v); } else it[f] = Math.max(0, +(f === 'q' ? qn(v) : rpn(v)) || 0);
+  if (f === 'u') { it.u = v; if (m === 's') it.pr = defPr(m, p, v); }
+  else if (f === 'total') it.total = String(v).trim() === '' ? '' : Math.max(0, Math.round(+rpn(v) || 0));
+  else it[f] = Math.max(0, +(f === 'q' ? qn(v) : rpn(v)) || 0);
   drawCart(m);
 }
-const step = (m, i, d) => { const it = C(m)[i]; if (it.q + d <= 0) return rem(m, i); upd(m, i, 'q', it.q + d); };
+const step = (m, i, d) => { const it = C(m)[i]; const n = it.q + d * (SMALL.includes(it.u) ? 50 : 1); if (n <= 0) return rem(m, i); upd(m, i, 'q', Math.round(n * 1000) / 1000); };
 /** "Beras Rp10.000": hitung beratnya, totalnya tetap sesuai uang pembeli. */
 function byMoney(m, i, v) {
   const it = C(m)[i], amt = Math.round(+rpn(v) || 0);
@@ -385,8 +410,9 @@ function cartHTML(m) {
   const lines = c.map((i, k) => { const p = P(i.pid); if (!p) return ''; return `<div class="line"><div class="row sp"><b>${esc(pname(p))}</b><button class="b2 bs" onclick="rem('${m}',${k})" aria-label="Hapus ${esc(p.name)}">✕</button></div>
     <div class="row"><div class="qty"><button class="b2" onclick="step('${m}',${k},-1)" aria-label="Kurangi">−</button><input type="text" inputmode="decimal" value="${i.q}" onchange="upd('${m}',${k},'q',this.value)" aria-label="Jumlah"><button class="b2" onclick="step('${m}',${k},1)" aria-label="Tambah">+</button></div>
     <select onchange="upd('${m}',${k},'u',this.value)" aria-label="Satuan">${Object.keys(U(p)).map(u => `<option ${u === i.u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
-    <input class="price" type="text" inputmode="numeric" value="${i.pr}" onchange="upd('${m}',${k},'pr',this.value)" aria-label="Harga satuan"><span class="sub">${rp(lt(i))}</span></div>${WEIGHED.includes(i.u.toLowerCase()) ? `<div class="row weigh">${[['¼', .25], ['½', .5], ['1', 1], ['2', 2]].map(([t, v]) => `<button type="button" class="b2 bs" onclick="upd('${m}',${k},'q',${v})">${t} ${esc(i.u)}</button>`).join('')}${sale ? `<input class="byrp" type="text" inputmode="numeric" placeholder="Beli senilai Rp…" value="${i.amt || ''}" onchange="byMoney('${m}',${k},this.value)" aria-label="Beli senilai rupiah">` : ''}</div>` : ''}</div>`; }).join('');
-  if (!sale) return head + lines + `<h3>Total: ${rp(subtotal(m))}</h3><label>Supplier<select id="su" onchange="S.pur.sup=this.value">${opts([['', 'Pilih supplier'], ...db.sup.map(x => [x.name, x.name])], S.pur.sup)}</select></label><label>Pembayaran<select onchange="S.pur.py=this.value">${opts([['Tunai', 'Tunai'], ['Utang', 'Utang']], S.pur.py)}</select></label><label>Jatuh tempo (utang)<input type="date" value="${S.pur.due}" onchange="S.pur.due=this.value"></label><button class="b1 wide" onclick="buy()">Konfirmasi Pengadaan</button>`;
+    ${sale ? `<input class="price" type="text" inputmode="decimal" value="${String(i.pr).replace('.', ',')}" onchange="upd('${m}',${k},'pr',this.value)" aria-label="Harga satuan"><span class="sub">${rp(lt(i))}</span></div>`
+      : `</div><label>Total harga pembelian (Rp)<input class="buytotal" type="text" inputmode="numeric" value="${i.total}" onchange="upd('${m}',${k},'total',this.value)"></label>${i.total !== '' && i.q > 0 ? `<small class="m">= ${rpx(i.total / i.q)} per ${esc(i.u)}</small>` : ''}`}${sale && SMALL.includes(i.u) ? `<div class="row weigh">${[250, 500, 1000].map(v => `<button type="button" class="b2 bs" onclick="upd('${m}',${k},'q',${v})">${v === 1000 ? '1 ' + BIG[i.u] : v + ' ' + i.u}</button>`).join('')}<input class="byrp" type="text" inputmode="numeric" placeholder="Beli senilai Rp…" value="${i.amt || ''}" onchange="byMoney('${m}',${k},this.value)" aria-label="Beli senilai rupiah"></div>` : ''}${WEIGHED.includes(i.u.toLowerCase()) ? `<div class="row weigh">${[['¼', .25], ['½', .5], ['1', 1], ['2', 2]].map(([t, v]) => `<button type="button" class="b2 bs" onclick="upd('${m}',${k},'q',${v})">${t} ${esc(i.u)}</button>`).join('')}${sale ? `<input class="byrp" type="text" inputmode="numeric" placeholder="Beli senilai Rp…" value="${i.amt || ''}" onchange="byMoney('${m}',${k},this.value)" aria-label="Beli senilai rupiah">` : ''}</div>` : ''}</div>`; }).join('');
+  if (!sale) return head + lines + `<label>Biaya tambahan, mis. ongkir (opsional)<input type="text" inputmode="numeric" value="${S.pur.extra || ''}" onchange="S.pur.extra=Math.max(0,Math.round(+rpn(this.value)||0));drawCart('p')"></label><h3>Total: ${rp(subtotal(m) + (S.pur.extra || 0))}</h3><label>Supplier<select id="su" onchange="S.pur.sup=this.value">${opts([['', 'Pilih supplier'], ...db.sup.map(x => [x.name, x.name])], S.pur.sup)}</select></label><label>Pembayaran<select onchange="S.pur.py=this.value">${opts([['Tunai', 'Tunai'], ['Utang', 'Utang']], S.pur.py)}</select></label><label>Jatuh tempo (utang)<input type="date" value="${S.pur.due}" onchange="S.pur.due=this.value"></label><button class="b1 wide" onclick="buy()">Konfirmasi Pengadaan</button>`;
   const t = total(), paid = S.pay.paid === '' ? t : +S.pay.paid;
   return head + lines + `<div class="pay"><div class="row sp"><span>Subtotal</span><span>${rp(subtotal(m))}</span></div>
   <label>Diskon (Rp)<input type="text" inputmode="numeric" value="${S.pay.disc}" oninput="payInput('disc',this.value)"></label>
@@ -421,9 +447,11 @@ function buy() {
     if (!S.pc.length) return;
     if (!db.sup.length) throw Error('Tambahkan supplier dulu di menu Supplier & Pelanggan');
     if (!S.pur.sup) throw Error('Pilih supplier');
+    if (S.pc.some(i => !(i.q > 0))) throw Error('Jumlah harus > 0');
+    if (S.pc.some(i => i.total === '')) throw Error('Isi total harga pembelian setiap barang');
     S.preq ||= uid();
-    await run('purchase.create', { req: S.preq, items: S.pc, sup: S.pur.sup, pay: S.pur.py, due: S.pur.due });
-    S.preq = ''; S.pc = []; toast('Pengadaan tersimpan, stok bertambah'); render();
+    await run('purchase.create', { req: S.preq, items: S.pc, extra: S.pur.extra || 0, sup: S.pur.sup, pay: S.pur.py, due: S.pur.due });
+    S.preq = ''; S.pc = []; S.pur.extra = 0; toast('Pengadaan tersimpan, stok bertambah'); render();
   });
 }
 const voidS = id => confirmBox('Batalkan transaksi? Stok akan dikembalikan.', async () => { await run('sale.void', { id }); toast('Transaksi dibatalkan'); });
@@ -628,6 +656,22 @@ function unitRow(name, f, price) {
   <label class="grow">Harga jual (opsional)<input class="up" type="text" inputmode="numeric" value="${esc(price)}"></label>
   <button type="button" class="b2 bs" onclick="this.parentNode.remove();syncUnits()" aria-label="Hapus satuan jual">✕</button></div>`;
 }
+const rowFactor = u => { const row = $$('#urows .urow').find(r => r.querySelector('.un').value === u); return row ? +qn(row.querySelector('.uf').value) : 0; };
+/** Harga per satuan standar dari harga kemasan; 0 bila belum lengkap. */
+function packSell() {
+  const std = stdUnit(), u = $('#mf [name=pu]').value, f = u === std ? 1 : metric(u, std) || rowFactor(u);
+  const q = +qn($('#mf [name=pq]').value), price = +rpn($('#mf [name=pp]').value);
+  return q > 0 && f > 0 && price > 0 ? price / (q * f) : 0;
+}
+function packPreview() {
+  const std = stdUnit(), sel = $('#mf [name=pu]'), cur = sel.value;
+  const list = [...new Set([std, ...Object.keys(family(std)), ...$$('#urows .un').map(e => e.value)])];
+  sel.innerHTML = opts(list.map(u => [u, u]), list.includes(cur) ? cur : BIG[std] || std);
+  const sell = packSell(), el = $('#packInfo');
+  if (!sell) { el.textContent = 'Isi harga jual kemasan; harga per satuan dihitung otomatis.'; return; }
+  const sizes = SMALL.includes(std) ? [1, 250, 500, 1000] : [1];
+  el.textContent = 'Otomatis: ' + sizes.map(n => `${rpx(sell * n)} / ${n === 1000 ? '1 ' + BIG[std] : (n === 1 ? '' : n + ' ') + std}`).join(' · ');
+}
 function addUnitRow() {
   const used = [stdUnit(), ...$$('#urows .un').map(e => e.value)];
   $('#urows').insertAdjacentHTML('beforeend', unitRow(UNITS.find(u => !used.includes(u)), '', ''));
@@ -637,12 +681,13 @@ function addUnitRow() {
 function syncUnits() {
   const std = stdUnit();
   $$('#mf .stdu').forEach(e => { e.textContent = std; });
+  packPreview();
   $$('#urows .urow').forEach(row => {
     const name = row.querySelector('.un').value, inp = row.querySelector('.uf'), auto = metric(name, std);
     row.querySelector('.uf-l').textContent = `1 ${name} = … ${std}`;
     if (auto) inp.value = auto; else if (inp.readOnly) inp.value = '';
     inp.readOnly = !!auto;
-    const f = +qn(inp.value), sell = +rpn($('#mf [name=sell]').value);
+    const f = +qn(inp.value), sell = packSell();
     row.querySelector('.up').placeholder = f > 0 && sell > 0 ? `otomatis ${qt6(Math.round(sell * f * 100) / 100)}` : 'otomatis';
   });
 }
@@ -654,7 +699,7 @@ function changeStdUnit(el) {
     $$('#urows .urow').forEach(row => { const i = row.querySelector('.uf'); if (!i.readOnly && i.value) i.value = round(+qn(i.value) * k); });
   }
   el.dataset.prev = el.value;
-  if (el.dataset.saved && el.value !== el.dataset.saved) toast(`Periksa lagi harga modal, harga jual, dan isi tiap satuan jual: sekarang dihitung per ${el.value}`);
+  if (el.dataset.saved && el.value !== el.dataset.saved) toast(`Periksa isi tiap satuan jual dan harga modal: sekarang dihitung per ${el.value}`);
   syncUnits();
 }
 function readUnits() {
@@ -671,19 +716,25 @@ function prodForm(id) {
   const p = id ? P(id) : {}, std = p.u || 'pcs';
   const rows = Object.entries(p.alt || {}).map(([k, v]) => unitRow(k, v, p.altp?.[k] ?? '')).join('');
   S.photo = p.image || ''; S.productSource = p.source || 'Input manual';
+  const k = id ? packOf(p) : { q: 1, u: BIG[std] || std, price: '' };
   modal(`${id ? 'Edit Barang' : 'Tambah Barang'} <button type="button" class="b2 bs" onclick="startCamera('product')">${icon('cam')}Scan</button> <button type="button" class="b2 bs" onclick="setInternalCode()">Buat barcode internal</button>`, [
     { n: 'code', l: 'Barcode (boleh dikosongkan, mis. beras/telur)', v: p.code }, { n: 'sku', l: 'SKU (kosong = otomatis)', v: p.sku }, { n: 'name', l: 'Nama', v: p.name, r: 1 }, { n: 'brand', l: 'Merek', v: p.brand }, { n: 'variant', l: 'Ukuran / varian', v: p.variant },
     { n: 'photo', l: 'Foto (kamera HP atau galeri)', t: 'file' }, { n: 'preview', l: 'Pratinjau', t: 'html', v: `<div id="photoPreview">${S.photo ? `<img class="product-photo" src="${esc(S.photo)}" alt="Pratinjau foto">` : 'Belum ada foto'}</div>` },
     { n: 'cat', l: 'Kategori', t: 'select', o: db.cats.map(c => [c, c]), v: p.cat }, { n: 'u', l: 'Satuan standar (dipakai untuk stok)', t: 'select', o: [...new Set([...UNITS, std])].map(u => [u, u]), v: std },
     { n: 'units', l: '<b>Satuan jual lain</b>', t: 'block', v: `<div id="urows">${rows}</div><button type="button" class="b2 bs" onclick="addUnitRow()">+ Satuan jual</button>` },
-    { n: 'buy', l: 'Harga modal per <span class="stdu"></span>', t: 'rp', v: p.buy ?? 0 }, { n: 'sell', l: 'Harga jual per <span class="stdu"></span>', t: 'rp', v: p.sell ?? 0 }, { n: 'min', l: 'Stok minimum (<span class="stdu"></span>)', t: 'dec', v: p.min ?? 0 },
-    ...(id ? [] : [{ n: 'stock', l: 'Stok awal (<span class="stdu"></span>, boleh desimal)', t: 'dec', v: 0 }])], async d => {
+    { n: 'pp', l: 'Harga jual kemasan (Rp)', t: 'rp', v: k.price === '' ? '' : String(k.price).replace('.', ','), r: 1 }, { n: 'pq', l: 'untuk isi', t: 'dec', v: String(k.q).replace('.', ','), r: 1 },
+    { n: 'pu', l: 'satuan kemasan', t: 'select', o: [[k.u, k.u]], v: k.u },
+    { n: 'info', l: '', t: 'block', v: `<p class="m" id="packInfo"></p><p class="m">${id ? `Modal rata-rata saat ini: ${perUnit(p, p.buy)}. Berubah otomatis lewat Pengadaan.` : 'Harga modal dihitung otomatis dari total pembelian.'}</p>` }, { n: 'min', l: 'Stok minimum (<span class="stdu"></span>)', t: 'dec', v: p.min ?? 0 },
+    ...(id ? [] : [{ n: 'stock', l: 'Stok awal (<span class="stdu"></span>, boleh desimal)', t: 'dec', v: 0 }, { n: 'stockCost', l: 'Total modal stok awal (Rp), isi bila ada stok awal', t: 'rp', v: '' }])], async d => {
     delete d.photo;
+    if (+d.stock > 0 && d.stockCost === '') throw Error('Isi total modal untuk stok awal');
+    d.pack = { q: d.pq, u: d.pu, price: d.pp }; delete d.pq; delete d.pu; delete d.pp;
     await run('product.save', { ...d, ...readUnits(), id, image: S.photo, source: S.productSource }); toast('Barang tersimpan');
   });
   const unit = $('#mf [name=u]'); unit.dataset.prev = std; unit.dataset.saved = id ? std : '';
   unit.onchange = () => changeStdUnit(unit);
-  $('#mf [name=sell]').oninput = syncUnits; syncUnits();
+  for (const n of ['pp', 'pq', 'pu']) $(`#mf [name=${n}]`).addEventListener(n === 'pu' ? 'change' : 'input', syncUnits);
+  syncUnits();
   const code = $('#mf [name=code]'); code.onchange = () => catalogLookup(code.value);
   code.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#mf [name=name]').focus(); catalogLookup(code.value); } };
 }

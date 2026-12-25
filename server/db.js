@@ -34,6 +34,11 @@ function init(db) {
   // harga khusus per satuan jual (database lama ditambah kolomnya, data tidak berubah)
   if (!db.prepare('PRAGMA table_info(products)').all().some(c => c.name === 'altp'))
     db.exec("ALTER TABLE products ADD COLUMN altp TEXT NOT NULL DEFAULT '{}'");
+  // harga jual per kemasan yang diketik admin, dan riwayat perubahan harga modal
+  if (!db.prepare('PRAGMA table_info(products)').all().some(c => c.name === 'pack'))
+    db.exec("ALTER TABLE products ADD COLUMN pack TEXT NOT NULL DEFAULT ''");
+  db.exec(`CREATE TABLE IF NOT EXISTS costlog(seq INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, pid TEXT NOT NULL,
+    old REAL NOT NULL, new REAL NOT NULL, ref TEXT, note TEXT, by TEXT)`);
   if (!db.prepare('SELECT 1 AS x FROM activity_totals LIMIT 1').get())
     db.exec('INSERT OR IGNORE INTO activity_totals(type,n) SELECT type, COUNT(*) FROM activity GROUP BY type');
   const cats = db.prepare('INSERT OR IGNORE INTO categories(name) VALUES(?)');
@@ -50,7 +55,7 @@ const tx = (db, fn) => {
 const getMeta = (db, k, d) => { const r = db.prepare('SELECT v FROM meta WHERE k=?').get(k); return r ? JSON.parse(r.v) : d; };
 const setMeta = (db, k, v) => db.prepare('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, JSON.stringify(v));
 
-const productOut = p => ({ ...p, alt: JSON.parse(p.alt), altp: JSON.parse(p.altp), ph: JSON.parse(p.ph),
+const productOut = p => ({ ...p, alt: JSON.parse(p.alt), altp: JSON.parse(p.altp), pack: p.pack ? JSON.parse(p.pack) : null, ph: JSON.parse(p.ph),
   image: p.image ? `/api/img/${p.id}?v=${Date.parse(p.updated) || 0}` : '' });
 
 /** Snapshot data yang boleh dilihat peran tertentu. */
@@ -62,7 +67,7 @@ function snapshot(db, user) {
     cats: all('SELECT name FROM categories ORDER BY rowid').map(r => r.name),
     products: all('SELECT * FROM products ORDER BY name COLLATE NOCASE').map(productOut),
     sup: all('SELECT * FROM suppliers ORDER BY name'), cus: all('SELECT * FROM customers ORDER BY name'),
-    sales: [], pur: [], debts: [], pays: [], opname: [], users: [], activity: [],
+    sales: [], pur: [], debts: [], pays: [], opname: [], users: [], activity: [], costs: [],
   };
   if (role !== 'gudang') {
     s.sales = all('SELECT * FROM sales ORDER BY date, no').map(x => ({ ...x, items: JSON.parse(x.items) }));
@@ -70,6 +75,7 @@ function snapshot(db, user) {
     s.pays = all('SELECT * FROM payments').filter(p => s.debts.some(d => d.id === p.did));
   }
   if (role !== 'kasir') {
+    s.costs = all('SELECT * FROM costlog ORDER BY seq DESC LIMIT 1000');
     s.pur = all('SELECT * FROM purchases ORDER BY date, no').map(x => ({ ...x, items: JSON.parse(x.items) }));
     s.opname = all('SELECT * FROM opnames ORDER BY date').map(x => ({ ...x, items: JSON.parse(x.items) }));
   }
