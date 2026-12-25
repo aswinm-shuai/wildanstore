@@ -235,3 +235,55 @@ test('reset password: owner pakai kode setup, kasir direset oleh owner', async (
   for (let i = 0; i < 5; i++) await y('POST', '/api/reset', { ...body, code: 'SALAH' });
   assert.equal((await y('POST', '/api/reset', { ...body, code: 'TESTCODE' })).status, 429);
 });
+
+test('barang curah: barcode boleh kosong, jumlah desimal', async () => {
+  await owner('POST', '/api/login', { email: 'owner@toko.test', password: 'barusekali1' });
+  const d = { code: '', name: 'Beras Curah', u: 'kg', alt: '', cat: 'Sembako', buy: 12000, sell: 14000, min: 5, stock: 0.5 };
+  assert.equal((await owner.act('product.save', d)).status, 200);
+  assert.equal((await owner.act('product.save', { ...d, name: 'Telur', u: 'butir', stock: 30 })).status, 200);
+  const all = (await owner.state()).products, p = all.find(x => x.name === 'Beras Curah'), t = all.find(x => x.name === 'Telur');
+  assert.match(p.code, /^WJW/); assert.notEqual(p.code, t.code);
+  assert.equal((await owner.act('product.save', { ...d, id: p.id, sell: 15000 })).status, 200);
+  assert.equal((await owner.state()).products.find(x => x.id === p.id).code, p.code);
+  assert.equal((await sale(owner, [line(p, 0.25, 'kg', 15000)])).status, 200);
+  assert.equal((await owner.state()).products.find(x => x.id === p.id).stock, 0.25);
+});
+
+test('beli senilai uang dan pecah karung ke eceran', async () => {
+  const find = async n => (await owner.state()).products.find(x => x.name === n);
+  const base = { code: '', alt: '', cat: 'Sembako', min: 0 };
+  await owner.act('product.save', { ...base, name: 'Karung 5kg', u: 'karung', buy: 60000, sell: 75000, stock: 2 });
+  await owner.act('product.save', { ...base, name: 'Curah Uji', u: 'kg', buy: 0, sell: 14000, stock: 0 });
+  const k = await find('Karung 5kg'); let c = await find('Curah Uji');
+  assert.equal((await owner.act('stock.convert', { from: k.id, to: c.id, qtyFrom: 3, qtyTo: 15 })).status, 409);
+  assert.equal((await owner.act('stock.convert', { from: k.id, to: k.id, qtyFrom: 1, qtyTo: 5 })).status, 400);
+  assert.equal((await owner.act('stock.convert', { from: k.id, to: c.id, qtyFrom: 1, qtyTo: 5 })).status, 200);
+  c = await find('Curah Uji');
+  assert.equal(c.stock, 5); assert.equal(c.buy, 12000); assert.equal((await find('Karung 5kg')).stock, 1);
+  assert.equal((await sale(owner, [{ ...line(c, 0.714, 'kg', 14000), amt: 5000 }])).status, 400);
+  assert.equal((await sale(owner, [{ ...line(c, 0.714, 'kg', 14000), amt: 10000 }])).status, 200);
+  const s = (await owner.state()).sales.at(-1);
+  assert.equal(s.total, 10000); assert.equal((await find('Curah Uji')).stock, 4.286);
+});
+
+test('satuan: pilihan tetap, konversi otomatis, harga per satuan jual, gram -> kg', async () => {
+  const find = async () => (await owner.state()).products.find(x => x.name === 'Beras Satuan');
+  const d = { code: '', name: 'Beras Satuan', u: 'gram', alt: { karung: 60 }, cat: 'Sembako', buy: 13000, sell: 16000, min: 1000, stock: 10000 };
+  assert.equal((await owner.act('product.save', { ...d, u: 'sembarang' })).status, 400);
+  assert.equal((await owner.act('product.save', { ...d, alt: { ngawur: 2 } })).status, 400);
+  assert.equal((await owner.act('product.save', d)).status, 200);
+  let p = await find();
+  const early = await sale(owner, [line(p, 500, 'gram', 16)]);
+  assert.equal(early.status, 200, early.body.error);
+  const r = await owner.act('product.save', { ...d, id: p.id, u: 'kg', alt: { gram: 999, karung: 25 }, altp: { karung: 380000 }, min: 1 });
+  assert.equal(r.status, 200, r.body.error);
+  p = await find();
+  assert.equal(p.stock, 9.5); assert.equal(p.alt.gram, 0.001); assert.equal(p.altp.karung, 380000);
+  assert.equal((await owner.act('sale.void', { id: early.body.result.id })).status, 200);
+  assert.equal((await find()).stock, 10, 'batal transaksi lama mengembalikan 0,5 kg, bukan 500 kg');
+  assert.equal((await owner.act('product.save', { ...d, id: p.id, u: 'pcs', alt: {} })).status, 400);
+  p = await find();
+  await owner.act('stock.adjust', { id: p.id, mode: 'set', q: 30, why: 'uji' });
+  assert.equal((await sale(owner, [line(p, 1, 'karung', 380000), line(p, 500, 'gram', 16)])).status, 200);
+  assert.equal((await find()).stock, 4.5);
+});

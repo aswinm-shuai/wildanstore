@@ -47,7 +47,7 @@ Pengaturan → Unduh backup (data toko, tanpa akun/password). Untuk cadangan len
 Ganti dengan barcode kemasan lewat Barang → Edit → Scan.
 
 ## Pengujian
-- `npm test` : 15 uji server
+- `npm test` : 17 uji server
 - `python3 test/e2e.py` : uji browser (butuh Python `playwright`, Chromium, `ffmpeg`)
 - `node test/load.js` : uji data besar
 

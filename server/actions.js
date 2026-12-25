@@ -16,6 +16,13 @@ const num = (v, label, min = 0) => {
   return n;
 };
 
+/* ---------- satuan ---------- */
+const UNITS = ['pcs', 'butir', 'kg', 'gram', 'ons', 'liter', 'ml', 'pack', 'bungkus', 'sachet', 'botol', 'pouch', 'kaleng', 'kotak', 'box', 'cup', 'renteng', 'lusin', 'dus', 'karung', 'bal'];
+// Satuan ukur dengan konversi pasti (nilai dalam gram / ml).
+const METRIC = { kg: ['berat', 1000], ons: ['berat', 100], gram: ['berat', 1], liter: ['isi', 1000], ml: ['isi', 1] };
+/** 1 satuan `a` = berapa satuan `b`. 0 bila tidak bisa dihitung otomatis. */
+const metric = (a, b) => METRIC[a] && METRIC[b] && METRIC[a][0] === METRIC[b][0] ? METRIC[a][1] / METRIC[b][1] : 0;
+
 /* ---------- password ---------- */
 function hashPassword(pw) {
   const salt = crypto.randomBytes(16);
@@ -56,15 +63,38 @@ function nextNo(db, key, prefix) {
   setMeta(db, key, n);
   return prefix + String(n).padStart(5, '0');
 }
-function parseAlt(v, base) {
+function parseAlt(v, base, known) {
   const out = {};
   const pairs = typeof v === 'string' ? v.split(',').filter(x => x.trim()).map(x => x.split('=')) : Object.entries(v || {});
   for (const [n, f] of pairs) {
     const name = str(n, 20);
     if (!name || !(Number(f) > 0) || name === base) fail('Format satuan lain salah. Contoh: dus=12');
-    out[name] = Number(f);
+    if (!known.includes(name)) fail(`Satuan ${name} tidak ada di pilihan`);
+    out[name] = metric(name, base) || Number(f);
   }
   return out;
+}
+/** Harga jual khusus per satuan. Kosong = dihitung dari harga satuan standar. */
+function parsePrices(v, alt) {
+  const out = {};
+  for (const [n, pr] of Object.entries(v || {}))
+    if (Object.hasOwn(alt, n) && pr !== '' && Number(pr) !== 0) out[n] = num(pr, `Harga ${n}`);
+  return out;
+}
+/** Ganti satuan standar (mis. gram -> kg): stok dan seluruh riwayat jumlah ikut dikonversi. */
+function rebase(db, p, k) {
+  db.prepare('UPDATE products SET stock=? WHERE id=?').run(r3(p.stock * k), p.id);
+  db.prepare('UPDATE movements SET q=ROUND(q*?,3), bal=ROUND(bal*?,3) WHERE pid=?').run(k, k, p.id);
+  for (const table of ['sales', 'purchases', 'opnames'])
+    for (const row of db.prepare(`SELECT id,items FROM ${table}`).all()) {
+      const items = JSON.parse(row.items), mine = items.filter(i => i.pid === p.id);
+      if (!mine.length) continue;
+      for (const i of mine) {
+        for (const f of ['bq', 'expected', 'count', 'delta']) if (i[f] !== undefined) i[f] = r3(i[f] * k);
+        if (i.cost !== undefined) i.cost /= k;
+      }
+      db.prepare(`UPDATE ${table} SET items=? WHERE id=?`).run(JSON.stringify(items), row.id);
+    }
 }
 function image(v) {
   v = String(v || '');
@@ -74,9 +104,9 @@ function image(v) {
 }
 function insertProduct(db, o, stock, by) {
   const id = uid();
-  db.prepare(`INSERT INTO products(id,sku,code,name,brand,variant,cat,u,alt,buy,sell,min,demo,image,source,created,updated)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, o.sku, o.code, o.name, o.brand, o.variant, o.cat, o.u,
-    JSON.stringify(o.alt || {}), o.buy, o.sell, o.min, o.demo ? 1 : 0, o.image || '', o.source || 'Input manual', now(), now());
+  db.prepare(`INSERT INTO products(id,sku,code,name,brand,variant,cat,u,alt,altp,buy,sell,min,demo,image,source,created,updated)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, o.sku, o.code, o.name, o.brand, o.variant, o.cat, o.u,
+    JSON.stringify(o.alt || {}), JSON.stringify(o.altp || {}), o.buy, o.sell, o.min, o.demo ? 1 : 0, o.image || '', o.source || 'Input manual', now(), now());
   if (stock > 0) move(db, id, 'Stok awal', stock, '', o.demo ? 'Data demo' : '', by);
   return id;
 }
@@ -99,9 +129,13 @@ const def = (name, roles, fn) => { A[name] = { roles: ['owner', ...roles], fn };
 def('product.save', ['gudang'], (db, d, u) => {
   const old = d.id ? product(db, d.id) : null;
   const unit = need(d.u, 'Satuan', 20);
+  // satuan lama di luar daftar tetap diterima untuk barang yang sudah memakainya
+  const known = [...UNITS, ...(old ? [old.u, ...Object.keys(JSON.parse(old.alt))] : [])];
+  if (!known.includes(unit)) fail(`Satuan ${unit} tidak ada di pilihan`);
+  const alt = parseAlt(d.alt, unit, known);
   const o = {
-    code: need(d.code, 'Barcode', 64), name: need(d.name, 'Nama'), brand: str(d.brand, 60), variant: str(d.variant, 60),
-    cat: str(d.cat, 60), u: unit, alt: parseAlt(d.alt, unit), buy: num(d.buy, 'Harga modal'), sell: num(d.sell, 'Harga jual'),
+    code: str(d.code, 64) || (old ? old.code : 'WJW' + crypto.randomBytes(4).toString('hex').toUpperCase()), name: need(d.name, 'Nama'), brand: str(d.brand, 60), variant: str(d.variant, 60),
+    cat: str(d.cat, 60), u: unit, alt, altp: parsePrices(d.altp ?? (old ? JSON.parse(old.altp) : {}), alt), buy: num(d.buy, 'Harga modal'), sell: num(d.sell, 'Harga jual'),
     min: num(d.min, 'Stok minimum'), sku: str(d.sku, 40) || (old ? old.sku : 'SKU-' + crypto.randomBytes(4).toString('hex').toUpperCase()),
   };
   const dupCode = db.prepare('SELECT name FROM products WHERE code=? AND id<>?').get(o.code, d.id || '');
@@ -110,11 +144,15 @@ def('product.save', ['gudang'], (db, d, u) => {
   if (dupSku) fail(`SKU sudah dipakai oleh "${dupSku.name}"`, 409);
   const keep = typeof d.image === 'string' && d.image.startsWith('/api/img/');
   if (old) {
-    if (old.u !== o.u && db.prepare('SELECT 1 FROM movements WHERE pid=?').get(old.id)) fail('Satuan dasar tidak bisa diubah setelah barang punya riwayat stok');
+    if (old.u !== o.u && db.prepare('SELECT 1 FROM movements WHERE pid=?').get(old.id)) {
+      const k = metric(old.u, o.u);
+      if (!k) fail(`Satuan standar tidak bisa diubah dari ${old.u} ke ${o.u} karena barang sudah punya riwayat stok`);
+      rebase(db, old, k);
+    }
     const ph = JSON.parse(old.ph);
     if (old.buy !== o.buy || old.sell !== o.sell) ph.push({ d: now(), b: old.buy, s: old.sell });
-    db.prepare(`UPDATE products SET sku=?,code=?,name=?,brand=?,variant=?,cat=?,u=?,alt=?,buy=?,sell=?,min=?,image=?,source=?,ph=?,updated=? WHERE id=?`)
-      .run(o.sku, o.code, o.name, o.brand, o.variant, o.cat, o.u, JSON.stringify(o.alt), o.buy, o.sell, o.min,
+    db.prepare(`UPDATE products SET sku=?,code=?,name=?,brand=?,variant=?,cat=?,u=?,alt=?,altp=?,buy=?,sell=?,min=?,image=?,source=?,ph=?,updated=? WHERE id=?`)
+      .run(o.sku, o.code, o.name, o.brand, o.variant, o.cat, o.u, JSON.stringify(o.alt), JSON.stringify(o.altp), o.buy, o.sell, o.min,
         keep ? old.image : image(d.image), str(d.source) || old.source, JSON.stringify(ph.slice(-50)), now(), old.id);
     log(db, 'product_edit', u.name, o.name);
     return { id: old.id };
@@ -142,6 +180,20 @@ def('stock.adjust', ['gudang'], (db, d, u) => {
   log(db, 'stock', u.name, `${p.name}: ${delta > 0 ? '+' : ''}${r3(delta)} (${why})`);
 });
 
+/** Buka kemasan besar menjadi stok eceran, mis. 1 karung Beras 5 kg -> 5 kg beras curah. Modal ikut pindah. */
+def('stock.convert', ['gudang'], (db, d, u) => {
+  const from = product(db, d.from), to = product(db, d.to);
+  if (from.id === to.id) fail('Barang asal dan tujuan harus berbeda');
+  if (to.off) fail(`${to.name} sudah nonaktif`);
+  const a = r3(num(d.qtyFrom, 'Jumlah yang dibuka')), b = r3(num(d.qtyTo, 'Hasil eceran'));
+  if (!(a > 0 && b > 0)) fail('Jumlah harus lebih dari 0');
+  const note = `${a} ${from.u} ${from.name} → ${b} ${to.u} ${to.name}`;
+  move(db, from.id, 'Pecah (keluar)', -a, '', note, u.name);
+  db.prepare('UPDATE products SET buy=? WHERE id=?').run((to.stock * to.buy + a * from.buy) / (to.stock + b), to.id);
+  move(db, to.id, 'Pecah (masuk)', b, '', note, u.name);
+  log(db, 'stock', u.name, note);
+});
+
 def('sale.checkout', ['kasir'], (db, d, u) => {
   const req = need(d.req, 'ID permintaan', 64);
   const done = db.prepare('SELECT id,no FROM sales WHERE req=?').get(req);
@@ -157,14 +209,21 @@ def('sale.checkout', ['kasir'], (db, d, u) => {
     const f = factor(p, c.u), pr = num(c.pr, `Harga ${p.name}`), bq = r3(q * f);
     if (!(bq > 0)) fail('Jumlah terlalu kecil');
     need_[p.id] = r3((need_[p.id] || 0) + bq);
-    if (Math.abs(pr - p.sell * f) > 0.5) overrides.push(`${p.name} ${Math.round(p.sell * f)}→${Math.round(pr)}`);
-    return { pid: p.id, name: p.name, cat: p.cat, u: c.u, q, pr, bq, cost: p.buy };
+    const list = JSON.parse(p.altp)[c.u] ?? p.sell * f;
+    if (Math.abs(pr - list) > 0.5) overrides.push(`${p.name} ${Math.round(list)}→${Math.round(pr)}`);
+    const line = { pid: p.id, name: p.name, cat: p.cat, u: c.u, q, pr, bq, cost: p.buy };
+    if (c.amt) { // penjualan senilai uang: selisih dengan berat x harga paling banyak 1/1000 satuan
+      const amt = Math.round(num(c.amt, `Nominal ${p.name}`, 1));
+      if (Math.abs(amt - q * pr) > pr / 1000 + 1) fail(`Nominal ${p.name} tidak sesuai berat dan harga`);
+      line.amt = amt;
+    }
+    return line;
   });
   for (const [pid, q] of Object.entries(need_)) {
     const p = product(db, pid);
     if (q > p.stock + 1e-9) fail(`Stok ${p.name} tidak cukup (sisa ${p.stock} ${p.u})`, 409);
   }
-  const subtotal = items.reduce((s, i) => s + Math.round(i.q * i.pr), 0);
+  const subtotal = items.reduce((s, i) => s + (i.amt || Math.round(i.q * i.pr)), 0);
   const discount = Math.round(num(d.discount || 0, 'Diskon'));
   if (discount > subtotal) fail('Diskon melebihi subtotal');
   const total = subtotal - discount;
@@ -341,7 +400,7 @@ function restore(db, data, by) {
     for (const t of TABLES) for (const raw of data[t]) {
       const row = {};
       for (const [k, v] of Object.entries(raw)) {
-        if (['items', 'alt', 'ph'].includes(k)) row[k] = JSON.stringify(deep(JSON.parse(v)));
+        if (['items', 'alt', 'altp', 'ph'].includes(k)) row[k] = JSON.stringify(deep(JSON.parse(v)));
         else if (k === 'image') row[k] = image(v);
         else row[k] = clean(v);
       }

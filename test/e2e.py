@@ -82,6 +82,31 @@ with sync_playwright() as p:
     page.evaluate('document.activeElement.blur()'); page.keyboard.type(mi['code']); page.keyboard.press('Enter'); page.wait_for_timeout(100)
     check('Scanner keyboard tanpa fokus di kolom', page.evaluate('S.c[0].q') == 3)
     page.click('.line >> nth=0 >> [aria-label=Kurangi]'); check('Kurangi jumlah', page.evaluate('S.c[0].q') == 2)
+    # Barang curah tanpa barcode, angka gaya Indonesia
+    saved = page.evaluate('JSON.stringify(S.c)')
+    nav(page, 'prod'); page.evaluate('prodForm()')
+    page.select_option('#mf [name=u]', 'kg')
+    for k, v in {'name': 'Beras Curah', 'buy': '12.000', 'sell': '14.000', 'stock': '0,75'}.items(): page.fill(f'#mf [name={k}]', v)
+    page.click('#mok'); page.wait_for_timeout(600)
+    r_ = next((x for x in state(page)['products'] if x['name'] == 'Beras Curah'), None)
+    check('Curah: simpan tanpa barcode; "14.000" dan "0,75" terbaca benar', r_ and r_['sell'] == 14000 and r_['buy'] == 12000 and r_['stock'] == 0.75 and r_['code'].startswith('WJW'))
+    nav(page, 'pos'); page.evaluate('S.c=[]'); page.evaluate(f"addC('s','{r_['id']}')")
+    check('Curah: sisa di bawah 1 kg tetap bisa dijual', page.evaluate('S.c[0].q') == 0.75)
+    page.click('.weigh button:has-text("¼")'); check('Curah: tombol ¼ kg', page.evaluate('S.c[0].q') == 0.25 and page.evaluate('total()') == 3500)
+    page.fill('[aria-label=Jumlah]', '0,5'); page.press('[aria-label=Jumlah]', 'Tab'); check('Curah: ketik "0,5"', page.evaluate('total()') == 7000)
+    page.fill('.byrp', '5.000'); page.press('.byrp', 'Tab')
+    check('Curah: beli senilai Rp5.000', page.evaluate('total()') == 5000 and page.evaluate('S.c[0].q') == 0.357)
+    page.click('.weigh button:has-text("½")'); check('Curah: ganti berat menghapus nominal', page.evaluate('total()') == 7000)
+    page.fill('#pd', '10.000'); check('Dibayar "10.000" = sepuluh ribu', page.inner_text('#kb').replace('\xa0', '').replace('.', '') == 'Rp3000')
+    page.evaluate(f"S.pay.paid=''; S.c={saved}; drawCart('s')")
+
+    # Pecah kemasan lewat menu Stok
+    saved = page.evaluate('JSON.stringify(S.c)')
+    src_ = prod(page, 'BRS-001'); nav(page, 'stock'); page.evaluate(f"pecah('{src_['id']}')")
+    page.select_option('#mf [name=to]', r_['id']); page.click('#mok'); page.wait_for_timeout(600)
+    check('Pecah karung 5 kg ke curah', prod(page, 'BRS-001')['stock'] == src_['stock'] - 1 and next(x for x in state(page)['products'] if x['id'] == r_['id'])['stock'] == r_['stock'] + 5)
+    nav(page, 'pos'); page.evaluate(f"S.c={saved}; drawCart('s')")
+
     # Skenario 4
     page.fill('#pd', '1000'); page.click('button:has-text("Bayar")'); 
     check('S4 kurang bayar ditolak', toast_has(page, 'kurang') and len(state(page)['sales']) == 0)
@@ -120,10 +145,10 @@ with sync_playwright() as p:
 
     # Produk
     nav(page, 'prod'); page.click('text=+ Barang')
-    for k, v in dict(code='UJI-777', name='Produk Uji', u='pcs', buy='500', sell='1000', stock='5').items(): page.fill(f'#mf [name={k}]', v)
+    for k, v in dict(code='UJI-777', name='Produk Uji', buy='500', sell='1000', stock='5').items(): page.fill(f'#mf [name={k}]', v)
     page.click('#mok'); page.wait_for_selector('#mf', state='detached'); check('Tambah produk', any(x['code'] == 'UJI-777' and x['stock'] == 5 for x in state(page)['products']))
     page.click('text=+ Barang')
-    for k, v in dict(code='UJI-777', name='Duplikat', u='pcs').items(): page.fill(f'#mf [name={k}]', v)
+    for k, v in dict(code='UJI-777', name='Duplikat').items(): page.fill(f'#mf [name={k}]', v)
     page.click('#mok'); check('Barcode ganda ditolak, form tetap terbuka', toast_has(page, 'sudah dipakai') and page.locator('#mf').count() == 1); page.click('.mb button:has-text("Tutup")')
     page.fill('[aria-label="Cari barang"]', 'Produk Uji'); check('Pencarian produk', page.locator('#tb tr').count() == 2)
     page.click('#tb button:has-text("Edit")'); page.fill('#mf [name=sell]', '1200'); page.click('#mok'); page.wait_for_selector('#mf', state='detached')

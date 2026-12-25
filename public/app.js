@@ -2,7 +2,17 @@
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rp = n => 'Rp\u00a0' + Math.round(n || 0).toLocaleString('id-ID');
+// Angka ketikan orang Indonesia: "0,5" = setengah; pada uang "14.000" = empat belas ribu.
+const qn = v => String(v ?? '').trim().replace(',', '.');
+const rpn = v => { const s = String(v ?? '').trim(); return /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s.replace(',', '.'); };
+const WEIGHED = ['kg', 'liter', 'l'];
+const UNITS = ['pcs', 'butir', 'kg', 'gram', 'ons', 'liter', 'ml', 'pack', 'bungkus', 'sachet', 'botol', 'pouch', 'kaleng', 'kotak', 'box', 'cup', 'renteng', 'lusin', 'dus', 'karung', 'bal'];
+// Satuan ukur dengan konversi pasti (nilai dalam gram / ml).
+const METRIC = { kg: ['berat', 1000], ons: ['berat', 100], gram: ['berat', 1], liter: ['isi', 1000], ml: ['isi', 1] };
+/** 1 satuan `a` = berapa satuan `b`. 0 bila tidak bisa dihitung otomatis. */
+const metric = (a, b) => METRIC[a] && METRIC[b] && METRIC[a][0] === METRIC[b][0] ? METRIC[a][1] / METRIC[b][1] : 0;
 const qt = n => (Math.round((n || 0) * 1000) / 1000).toLocaleString('id-ID');
+const qt6 = n => (+n).toLocaleString('id-ID', { maximumFractionDigits: 6 });
 const dt = i => new Date(i).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' });
 const tm = i => new Date(i).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
 const sum = a => a.reduce((s, x) => s + x, 0);
@@ -59,7 +69,7 @@ const thumb = p => p.image ? `<img class="product-photo" src="${esc(p.image)}" a
 
 /* ---------- modal ---------- */
 function modal(title, fields, ok, btn) {
-  $('#M').innerHTML = `<div class="mb"><div class="card sheet"><h3>${title}</h3><form id="mf" novalidate>${fields.map(f => `<label>${f.l}${f.t === 'select' ? `<select name="${f.n}">${f.o.map(o => `<option value="${esc(o[0])}" ${o[0] === f.v ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : f.t === 'area' ? `<textarea name="${f.n}" rows="6">${esc(f.v)}</textarea>` : f.t === 'file' ? `<input name="${f.n}" type="file" accept="${f.a || 'image/*'}">` : f.t === 'html' ? f.v : `<input name="${f.n}" type="${f.t || 'text'}" value="${esc(f.v ?? '')}" ${f.r ? 'required' : ''} step="any" ${f.t === 'number' ? 'min="0" inputmode="decimal"' : ''}>`}</label>`).join('')}<div class="row end"><button type="button" class="b2" onclick="closeM()">Tutup</button>${ok ? `<button class="b1" id="mok">${btn || 'Simpan'}</button>` : ''}</div></form></div></div>`;
+  $('#M').innerHTML = `<div class="mb"><div class="card sheet"><h3>${title}</h3><form id="mf" novalidate>${fields.map(f => `<${f.t === 'block' ? 'div' : 'label'}>${f.l}${f.t === 'select' ? `<select name="${f.n}">${f.o.map(o => `<option value="${esc(o[0])}" ${o[0] === f.v ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : f.t === 'area' ? `<textarea name="${f.n}" rows="6">${esc(f.v)}</textarea>` : f.t === 'file' ? `<input name="${f.n}" type="file" accept="${f.a || 'image/*'}">` : f.t === 'html' || f.t === 'block' ? f.v : `<input name="${f.n}" type="${f.t === 'rp' || f.t === 'dec' ? 'text' : f.t || 'text'}" ${f.t === 'rp' ? 'inputmode="numeric"' : f.t === 'dec' ? 'inputmode="decimal"' : ''} value="${esc(f.v ?? '')}" ${f.r ? 'required' : ''} step="any" ${f.t === 'number' ? 'min="0" inputmode="decimal"' : ''}>`}</${f.t === 'block' ? 'div' : 'label'}>`).join('')}<div class="row end"><button type="button" class="b2" onclick="closeM()">Tutup</button>${ok ? `<button class="b1" id="mok">${btn || 'Simpan'}</button>` : ''}</div></form></div></div>`;
   const photo = $('#mf [name=photo]');
   if (photo) photo.onchange = async () => { if (photo.files[0]) try { S.photo = await compressImage(photo.files[0]); $('#photoPreview').innerHTML = `<img class="product-photo" src="${S.photo}" alt="Pratinjau foto">`; } catch { toast('Foto gagal diproses', 'danger'); } };
   $('#mf').onsubmit = async e => {
@@ -67,7 +77,9 @@ function modal(title, fields, ok, btn) {
     const form = e.target;
     if (!form.reportValidity()) return;
     const btnEl = $('#mok'); btnEl.disabled = true;
-    try { if (await ok(Object.fromEntries(new FormData(form)), form) !== false) { closeM(); render(); } }
+    const data = Object.fromEntries(new FormData(form));
+    for (const f of fields) if (data[f.n] !== undefined && (f.t === 'rp' || f.t === 'dec')) data[f.n] = (f.t === 'rp' ? rpn : qn)(data[f.n]);
+    try { if (await ok(data, form) !== false) { closeM(); render(); } }
     catch (x) { toast(x.message, 'danger'); }
     finally { btnEl.disabled = false; }
   };
@@ -190,7 +202,7 @@ function report() {
   const sales = okS().filter(s => inR(s.date, rg)).map(s => {
     const k = s.subtotal ? s.total / s.subtotal : 1;
     const lines = s.items.filter(i => (!f.pid || i.pid === f.pid) && (!f.cat || (i.cat || P(i.pid)?.cat) === f.cat))
-      .map(i => ({ ...i, cat: i.cat || P(i.pid)?.cat || 'Lainnya', net: Math.round(i.q * i.pr) * k, hp: i.bq * (i.cost || 0) }));
+      .map(i => ({ ...i, cat: i.cat || P(i.pid)?.cat || 'Lainnya', net: lt(i) * k, hp: i.bq * (i.cost || 0) }));
     return { ...s, lines, rev: filtered ? sum(lines.map(l => l.net)) : s.total, cost: filtered ? sum(lines.map(l => l.hp)) : s.hpp };
   }).filter(s => s.lines.length);
   const prod = {}, cat = {};
@@ -217,7 +229,7 @@ const V = {
     const dp = t => sum(db.debts.filter(d => d.type === t && d.st !== 'void').map(d => d.total - d.paid));
     const cards = [['Pendapatan hari ini', rp(sum(td.map(x => x.total)))], ['Transaksi hari ini', td.length], ['Total produk', act().length], ['Stok menipis', low.length], ['Omzet 7 hari', rp(sum(week.map(w => w[1])))], ['Omzet bulan ini', rp(sum(mo.map(x => x.total)))], ['Rata-rata transaksi', rp(mo.length ? sum(mo.map(x => x.total)) / mo.length : 0)], ['Piutang pelanggan', rp(dp('piutang'))]];
     if (role === 'owner') cards.push(['Laba kotor bulan ini', rp(sum(mo.map(x => x.total - x.hpp)))], ['Nilai persediaan', rp(sum(db.products.map(p => p.stock * p.buy)))], ['Utang supplier', rp(dp('utang'))]);
-    const top = {}; mo.forEach(x => x.items.forEach(i => { const p = P(i.pid), t = top[i.pid] ||= [p ? pname(p) : i.name, 0]; t[1] += i.q * i.pr; }));
+    const top = {}; mo.forEach(x => x.items.forEach(i => { const p = P(i.pid), t = top[i.pid] ||= [p ? pname(p) : i.name, 0]; t[1] += lt(i); }));
     const tl = Object.values(top).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, v]) => [n, v, rp(v)]);
     return actions + kpi(cards) + `<div class="two"><div class="card"><b>Penjualan 7 hari</b>${bars(week)}</div><div class="card"><b>Produk terlaris bulan ini</b>${hbars(tl)}</div></div>` + lowCard;
   },
@@ -289,10 +301,20 @@ function filters(fn) {
 const match = (p, q) => [p.name, p.variant, p.brand, p.code, p.sku].join(' ').toLowerCase().includes(q.toLowerCase().trim());
 const filtered = () => db.products.filter(p => (S.stat === 'off' ? p.off : !p.off && (!S.stat || stat(p) === S.stat)) && (!S.cat || p.cat === S.cat) && match(p, S.q));
 function prodTbl() {
-  return `<p class="m">${filtered().length} barang</p>` + tbl(['Nama', 'SKU / Barcode', 'Kategori', 'Satuan', 'Modal', 'Jual', 'Stok', 'Aksi'], filtered().map(p => [`${thumb(p)} <b>${esc(pname(p))}</b> <small class="m">${esc(p.brand)}</small>${p.demo ? ' <span class="bd">demo</span>' : ''}`, `${esc(p.sku)}<br><small>${esc(p.code)}${p.code.startsWith('DEMO') || p.code.startsWith('WJW') ? ' (internal)' : ''}</small>`, esc(p.cat), esc(Object.entries(U(p)).map(([k, v]) => v === 1 ? k : `${k}=${v}`).join(', ')), rp(p.buy), rp(p.sell), `${qt(p.stock)} ${esc(p.u)} ${badge(p)}`, `<button class="b2 bs" onclick="prodForm('${p.id}')">Edit</button> <button class="b2 bs" onclick="showBarcode('${p.id}')">Label</button> <button class="b2 bs" onclick="kartu('${p.id}')">Kartu</button> <button class="b2 bs" onclick="toggleP('${p.id}')">${p.off ? 'Aktifkan' : 'Nonaktifkan'}</button>`]));
+  return `<p class="m">${filtered().length} barang</p>` + tbl(['Nama', 'SKU / Barcode', 'Kategori', 'Satuan', 'Modal', 'Jual', 'Stok', 'Aksi'], filtered().map(p => [`${thumb(p)} <b>${esc(pname(p))}</b> <small class="m">${esc(p.brand)}</small>${p.demo ? ' <span class="bd">demo</span>' : ''}`, `${esc(p.sku)}<br><small>${esc(p.code)}${p.code.startsWith('DEMO') || p.code.startsWith('WJW') ? ' (internal)' : ''}</small>`, esc(p.cat), `<b>${esc(p.u)}</b>${Object.entries(p.alt || {}).map(([k, v]) => `<br><small class="m">1 ${esc(k)} = ${qt6(v)} ${esc(p.u)}${p.altp?.[k] ? ` · ${rp(p.altp[k])}` : ''}</small>`).join('')}`, `${rp(p.buy)} <small class="m">/ ${esc(p.u)}</small>`, `${rp(p.sell)} <small class="m">/ ${esc(p.u)}</small>`, `${qt(p.stock)} ${esc(p.u)} ${badge(p)}`, `<button class="b2 bs" onclick="prodForm('${p.id}')">Edit</button> <button class="b2 bs" onclick="showBarcode('${p.id}')">Label</button> <button class="b2 bs" onclick="kartu('${p.id}')">Kartu</button> <button class="b2 bs" onclick="toggleP('${p.id}')">${p.off ? 'Aktifkan' : 'Nonaktifkan'}</button>`]));
+}
+function pecah(id) {
+  const p = P(id), list = act().filter(x => x.id !== id).sort((a, b) => WEIGHED.includes(b.u.toLowerCase()) - WEIGHED.includes(a.u.toLowerCase()));
+  if (!list.length) return toast('Daftarkan dulu barang ecerannya, mis. Beras Curah (kg)', 'danger');
+  const size = (/(\d+(?:[.,]\d+)?)\s*(kg|l|liter)\b/i.exec(`${p.variant} ${p.name}`) || [])[1] || '';
+  modal(`Pecah: ${esc(pname(p))}`, [
+    { n: 'to', l: 'Jadi barang eceran', t: 'select', o: list.map(x => [x.id, `${pname(x)} (${x.u})`]) },
+    { n: 'qtyFrom', l: `Jumlah dibuka (${esc(p.u)}), stok ${qt(p.stock)}`, t: 'dec', v: 1, r: 1 },
+    { n: 'qtyTo', l: 'Total hasil eceran (isi sesuai timbangan, mis. 5)', t: 'dec', v: size, r: 1 }],
+  async d => { await run('stock.convert', { ...d, from: id }); toast('Stok eceran bertambah'); }, 'Pecah');
 }
 function stockTbl() {
-  return tbl(['Barang', 'Stok', 'Minimum', 'Nilai', 'Aksi'], filtered().map(p => [esc(pname(p)), `${qt(p.stock)} ${esc(p.u)} ${badge(p)}`, qt(p.min), rp(p.stock * p.buy), `<button class="b1 bs" onclick="adj('${p.id}','add')">+ Tambah</button> <button class="b2 bs" onclick="adj('${p.id}','sub')">− Kurangi</button> <button class="b2 bs" onclick="adj('${p.id}','set')">Sesuaikan</button> <button class="b2 bs" onclick="kartu('${p.id}')">Kartu</button>`]));
+  return tbl(['Barang', 'Stok', 'Minimum', 'Nilai', 'Aksi'], filtered().map(p => [esc(pname(p)), `${qt(p.stock)} ${esc(p.u)} ${badge(p)}`, qt(p.min), rp(p.stock * p.buy), `<button class="b1 bs" onclick="adj('${p.id}','add')">+ Tambah</button> <button class="b2 bs" onclick="adj('${p.id}','sub')">− Kurangi</button> <button class="b2 bs" onclick="adj('${p.id}','set')">Sesuaikan</button> <button class="b2 bs" onclick="kartu('${p.id}')">Kartu</button>${p.stock > 0 && !WEIGHED.includes(p.u.toLowerCase()) ? ` <button class="b2 bs" onclick="pecah('${p.id}')">Pecah ke eceran</button>` : ''}`]));
 }
 
 /* ---------- katalog & keranjang ---------- */
@@ -306,8 +328,9 @@ function cl(m) {
   if (!r.length) return '<div class="empty">Barang tidak ditemukan</div>';
   return r.slice(0, 60).map(p => `<button class="prod ${m === 's' && p.stock <= 0 ? 'out' : ''}" onclick="addC('${m}','${p.id}')">${thumb(p)}<span class="nm">${esc(pname(p))}</span><b>${rp(m === 's' ? p.sell : p.buy)}</b><small class="m">${p.stock <= 0 ? 'Stok habis' : `Stok ${qt(p.stock)} ${esc(p.u)}`}</small></button>`).join('') + (r.length > 60 ? `<p class="m">Menampilkan 60 dari ${r.length}. Ketik untuk mempersempit.</p>` : '');
 }
-const C = m => m === 's' ? S.c : S.pc, defPr = (m, p, u) => Math.round((m === 's' ? p.sell : p.buy) * fac(p, u));
-const subtotal = m => sum(C(m).map(i => Math.round(i.q * i.pr)));
+const C = m => m === 's' ? S.c : S.pc, defPr = (m, p, u) => (m === 's' && p.altp?.[u]) || Math.round((m === 's' ? p.sell : p.buy) * fac(p, u) * 100) / 100;
+const lt = i => i.amt || Math.round(i.q * i.pr); // total satu baris
+const subtotal = m => sum(C(m).map(lt));
 const total = () => Math.max(0, subtotal('s') - (+S.pay.disc || 0));
 function drawCart(m) {
   const el = $('#cart'); if (el) el.innerHTML = cartHTML(m);
@@ -319,16 +342,29 @@ function sheet(on) { S.sheet = on; $('#cart').classList.toggle('open', on); }
 /** Menambah 1 barang. Mengembalikan false bila ditolak (stok tidak cukup). */
 function addC(m, pid) {
   const p = P(pid), c = C(m), x = c.find(i => i.pid === pid && i.u === p.u);
-  if (m === 's' && sum(c.filter(i => i.pid === pid).map(i => i.q * fac(p, i.u))) + 1 > p.stock + 1e-9) { toast(p.stock <= 0 ? `${pname(p)}: stok habis` : `${pname(p)}: stok hanya ${qt(p.stock)} ${p.u}`, 'danger'); return false; }
-  if (x) x.q++; else c.push({ pid, u: p.u, q: 1, pr: defPr(m, p, p.u) });
+  // sisa stok di bawah 1 (mis. beras 0,5 kg) tetap bisa dijual
+  const left = m === 's' ? Math.round((p.stock - sum(c.filter(i => i.pid === pid).map(i => i.q * fac(p, i.u)))) * 1000) / 1000 : 1;
+  const add = WEIGHED.includes(p.u.toLowerCase()) ? Math.min(1, left) : 1;
+  if (m === 's' && (add <= 0 || add > left + 1e-9)) { toast(p.stock <= 0 ? `${pname(p)}: stok habis` : `${pname(p)}: stok hanya ${qt(p.stock)} ${p.u}`, 'danger'); return false; }
+  if (x) { x.q = Math.round((x.q + add) * 1000) / 1000; delete x.amt; } else c.push({ pid, u: p.u, q: add, pr: defPr(m, p, p.u) });
   drawCart(m); toast(`${pname(p)} ditambahkan`); return true;
 }
 function upd(m, i, f, v) {
   const it = C(m)[i], p = P(it.pid);
-  if (f === 'u') { it.u = v; it.pr = defPr(m, p, v); } else it[f] = Math.max(0, +v || 0);
+  delete it.amt;
+  if (f === 'u') { it.u = v; it.pr = defPr(m, p, v); } else it[f] = Math.max(0, +(f === 'q' ? qn(v) : rpn(v)) || 0);
   drawCart(m);
 }
 const step = (m, i, d) => { const it = C(m)[i]; if (it.q + d <= 0) return rem(m, i); upd(m, i, 'q', it.q + d); };
+/** "Beras Rp10.000": hitung beratnya, totalnya tetap sesuai uang pembeli. */
+function byMoney(m, i, v) {
+  const it = C(m)[i], amt = Math.round(+rpn(v) || 0);
+  if (amt > 0 && it.pr > 0) {
+    const q = Math.round(amt / it.pr * 1000) / 1000;
+    if (q > 0) { it.q = q; it.amt = amt; } else toast('Nominal terlalu kecil', 'danger');
+  } else delete it.amt;
+  drawCart(m);
+}
 const rem = (m, i) => { C(m).splice(i, 1); drawCart(m); };
 function change() {
   const t = total(), paid = S.pay.paid === '' ? t : +S.pay.paid;
@@ -337,6 +373,7 @@ function change() {
   el.className = paid >= t ? '' : 'short';
 }
 function payInput(k, v) {
+  if (k === 'disc' || k === 'paid') v = rpn(v);
   S.pay[k] = v;
   if (k === 'disc') { $('#tot').textContent = rp(total()); $('#pd').placeholder = total(); $('#cartbar').innerHTML = cartBar(); }
   change();
@@ -346,17 +383,17 @@ function cartHTML(m) {
   const head = `<div class="row sp"><b>${sale ? 'Keranjang' : 'Daftar Pengadaan'}</b>${sale ? '<button class="b2 closesheet" onclick="sheet(false)">Tutup</button>' : ''}</div>`;
   if (!c.length) return head + '<div class="empty">Belum ada item. Pilih atau scan barang.</div>';
   const lines = c.map((i, k) => { const p = P(i.pid); if (!p) return ''; return `<div class="line"><div class="row sp"><b>${esc(pname(p))}</b><button class="b2 bs" onclick="rem('${m}',${k})" aria-label="Hapus ${esc(p.name)}">✕</button></div>
-    <div class="row"><div class="qty"><button class="b2" onclick="step('${m}',${k},-1)" aria-label="Kurangi">−</button><input type="number" min="0" step="any" inputmode="decimal" value="${i.q}" onchange="upd('${m}',${k},'q',this.value)" aria-label="Jumlah"><button class="b2" onclick="step('${m}',${k},1)" aria-label="Tambah">+</button></div>
+    <div class="row"><div class="qty"><button class="b2" onclick="step('${m}',${k},-1)" aria-label="Kurangi">−</button><input type="text" inputmode="decimal" value="${i.q}" onchange="upd('${m}',${k},'q',this.value)" aria-label="Jumlah"><button class="b2" onclick="step('${m}',${k},1)" aria-label="Tambah">+</button></div>
     <select onchange="upd('${m}',${k},'u',this.value)" aria-label="Satuan">${Object.keys(U(p)).map(u => `<option ${u === i.u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
-    <input class="price" type="number" min="0" inputmode="numeric" value="${i.pr}" onchange="upd('${m}',${k},'pr',this.value)" aria-label="Harga satuan"><span class="sub">${rp(i.q * i.pr)}</span></div></div>`; }).join('');
+    <input class="price" type="text" inputmode="numeric" value="${i.pr}" onchange="upd('${m}',${k},'pr',this.value)" aria-label="Harga satuan"><span class="sub">${rp(lt(i))}</span></div>${WEIGHED.includes(i.u.toLowerCase()) ? `<div class="row weigh">${[['¼', .25], ['½', .5], ['1', 1], ['2', 2]].map(([t, v]) => `<button type="button" class="b2 bs" onclick="upd('${m}',${k},'q',${v})">${t} ${esc(i.u)}</button>`).join('')}${sale ? `<input class="byrp" type="text" inputmode="numeric" placeholder="Beli senilai Rp…" value="${i.amt || ''}" onchange="byMoney('${m}',${k},this.value)" aria-label="Beli senilai rupiah">` : ''}</div>` : ''}</div>`; }).join('');
   if (!sale) return head + lines + `<h3>Total: ${rp(subtotal(m))}</h3><label>Supplier<select id="su" onchange="S.pur.sup=this.value">${opts([['', 'Pilih supplier'], ...db.sup.map(x => [x.name, x.name])], S.pur.sup)}</select></label><label>Pembayaran<select onchange="S.pur.py=this.value">${opts([['Tunai', 'Tunai'], ['Utang', 'Utang']], S.pur.py)}</select></label><label>Jatuh tempo (utang)<input type="date" value="${S.pur.due}" onchange="S.pur.due=this.value"></label><button class="b1 wide" onclick="buy()">Konfirmasi Pengadaan</button>`;
   const t = total(), paid = S.pay.paid === '' ? t : +S.pay.paid;
   return head + lines + `<div class="pay"><div class="row sp"><span>Subtotal</span><span>${rp(subtotal(m))}</span></div>
-  <label>Diskon (Rp)<input type="number" min="0" inputmode="numeric" value="${S.pay.disc}" oninput="payInput('disc',this.value)"></label>
+  <label>Diskon (Rp)<input type="text" inputmode="numeric" value="${S.pay.disc}" oninput="payInput('disc',this.value)"></label>
   <div class="row sp total"><span>Total</span><b id="tot">${rp(t)}</b></div>
   <label>Pelanggan (wajib bila utang)<select onchange="S.pay.cus=this.value">${opts([['', 'Umum'], ...db.cus.map(x => [x.name, x.name])], S.pay.cus)}</select></label>
   <label>Metode<select onchange="S.pay.method=this.value">${opts([['Tunai', 'Tunai'], ['QRIS', 'QRIS'], ['Transfer', 'Transfer']], S.pay.method)}</select></label>
-  <label>Dibayar (kosong = uang pas)<input id="pd" type="number" min="0" inputmode="numeric" value="${S.pay.paid}" placeholder="${t}" oninput="payInput('paid',this.value)"></label>
+  <label>Dibayar (kosong = uang pas)<input id="pd" type="text" inputmode="numeric" value="${S.pay.paid}" placeholder="${t}" oninput="payInput('paid',this.value)"></label>
   <div class="row">${[20000, 50000, 100000].map(n => `<button class="chip" onclick="payInput('paid','${n}');$('#pd').value=${n}">${rp(n)}</button>`).join('')}</div>
   <div class="row sp"><span>Kembalian</span><b id="kb" class="${paid >= t ? '' : 'short'}">${paid >= t ? rp(paid - t) : 'Kurang ' + rp(t - paid)}</b></div>
   <button class="b1 wide" onclick="checkout()">Bayar</button></div>`;
@@ -561,7 +598,7 @@ function receipt(id) {
   const s = db.sales.find(x => x.id === id), w = window._w || '58';
   const debt = s.total - s.paid;
   const t = [db.shop.name, db.shop.addr, `${s.no} ${tm(s.date)}`, `Kasir: ${s.by}`, '--------------------',
-    ...s.items.map(i => `${i.name} ${P(i.pid)?.variant || ''}\n ${qt(i.q)} ${i.u} x ${rp(i.pr)} = ${rp(i.q * i.pr)}`), '--------------------',
+    ...s.items.map(i => `${i.name} ${P(i.pid)?.variant || ''}\n ${qt(i.q)} ${i.u} x ${rp(i.pr)} = ${rp(lt(i))}`), '--------------------',
     s.discount ? `Diskon : ${rp(s.discount)}` : null, `Total  : ${rp(s.total)}`, `Bayar  : ${rp(s.pay)} (${s.method})`, `Kembali: ${rp(Math.max(0, s.pay - s.total))}`,
     debt > 0 ? `Sisa utang: ${rp(debt)} (${s.cus})` : null, s.st !== 'ok' ? '*** DIBATALKAN ***' : null, 'Terima kasih!'].filter(x => x !== null && x !== '').join('\n');
   window._rt = t; window._rn = s.no;
@@ -582,18 +619,71 @@ function nextInternalBarcode() {
   let code; do code = 'WJW' + Math.random().toString(36).slice(2, 9).toUpperCase().padStart(7, '0'); while (used.has(code));
   return code;
 }
+/* ---------- satuan jual di form barang ---------- */
+const stdUnit = () => $('#mf [name=u]').value;
+const unitOpts = (v, extra = []) => opts([...new Set([...UNITS, ...extra])].map(u => [u, u]), v);
+function unitRow(name, f, price) {
+  return `<div class="row urow"><label class="grow">Satuan jual<select class="un" onchange="syncUnits()">${unitOpts(name, [name])}</select></label>
+  <label class="grow"><span class="uf-l"></span><input class="uf" type="text" inputmode="decimal" value="${esc(f)}" oninput="syncUnits()"></label>
+  <label class="grow">Harga jual (opsional)<input class="up" type="text" inputmode="numeric" value="${esc(price)}"></label>
+  <button type="button" class="b2 bs" onclick="this.parentNode.remove();syncUnits()" aria-label="Hapus satuan jual">✕</button></div>`;
+}
+function addUnitRow() {
+  const used = [stdUnit(), ...$$('#urows .un').map(e => e.value)];
+  $('#urows').insertAdjacentHTML('beforeend', unitRow(UNITS.find(u => !used.includes(u)), '', ''));
+  syncUnits();
+}
+/** Perbarui label & konversi otomatis mengikuti satuan standar. */
+function syncUnits() {
+  const std = stdUnit();
+  $$('#mf .stdu').forEach(e => { e.textContent = std; });
+  $$('#urows .urow').forEach(row => {
+    const name = row.querySelector('.un').value, inp = row.querySelector('.uf'), auto = metric(name, std);
+    row.querySelector('.uf-l').textContent = `1 ${name} = … ${std}`;
+    if (auto) inp.value = auto; else if (inp.readOnly) inp.value = '';
+    inp.readOnly = !!auto;
+    const f = +qn(inp.value), sell = +rpn($('#mf [name=sell]').value);
+    row.querySelector('.up').placeholder = f > 0 && sell > 0 ? `otomatis ${qt6(Math.round(sell * f * 100) / 100)}` : 'otomatis';
+  });
+}
+/** Saat satuan standar diganti, jumlah yang bisa dihitung pasti (gram -> kg) ikut dikonversi. */
+function changeStdUnit(el) {
+  const k = metric(el.dataset.prev, el.value), min = $('#mf [name=min]'), round = v => Math.round(v * 1e6) / 1e6;
+  if (k) {
+    min.value = round(+qn(min.value) * k);
+    $$('#urows .urow').forEach(row => { const i = row.querySelector('.uf'); if (!i.readOnly && i.value) i.value = round(+qn(i.value) * k); });
+  }
+  el.dataset.prev = el.value;
+  if (el.dataset.saved && el.value !== el.dataset.saved) toast(`Periksa lagi harga modal, harga jual, dan isi tiap satuan jual: sekarang dihitung per ${el.value}`);
+  syncUnits();
+}
+function readUnits() {
+  const alt = {}, altp = {};
+  for (const row of $$('#urows .urow')) {
+    const name = row.querySelector('.un').value, f = +qn(row.querySelector('.uf').value), price = row.querySelector('.up').value.trim();
+    if (name === stdUnit() || name in alt) throw Error(`Satuan jual "${name}" sudah ada`);
+    if (!(f > 0)) throw Error(`Isi dulu: 1 ${name} = berapa ${stdUnit()}`);
+    alt[name] = f; if (price) altp[name] = +rpn(price);
+  }
+  return { alt, altp };
+}
 function prodForm(id) {
-  const p = id ? P(id) : {}, alt = Object.entries(p.alt || {}).map(([k, v]) => k + '=' + v).join(',');
+  const p = id ? P(id) : {}, std = p.u || 'pcs';
+  const rows = Object.entries(p.alt || {}).map(([k, v]) => unitRow(k, v, p.altp?.[k] ?? '')).join('');
   S.photo = p.image || ''; S.productSource = p.source || 'Input manual';
   modal(`${id ? 'Edit Barang' : 'Tambah Barang'} <button type="button" class="b2 bs" onclick="startCamera('product')">${icon('cam')}Scan</button> <button type="button" class="b2 bs" onclick="setInternalCode()">Buat barcode internal</button>`, [
-    { n: 'code', l: 'Barcode (unik)', v: p.code, r: 1 }, { n: 'sku', l: 'SKU (kosong = otomatis)', v: p.sku }, { n: 'name', l: 'Nama', v: p.name, r: 1 }, { n: 'brand', l: 'Merek', v: p.brand }, { n: 'variant', l: 'Ukuran / varian', v: p.variant },
+    { n: 'code', l: 'Barcode (boleh dikosongkan, mis. beras/telur)', v: p.code }, { n: 'sku', l: 'SKU (kosong = otomatis)', v: p.sku }, { n: 'name', l: 'Nama', v: p.name, r: 1 }, { n: 'brand', l: 'Merek', v: p.brand }, { n: 'variant', l: 'Ukuran / varian', v: p.variant },
     { n: 'photo', l: 'Foto (kamera HP atau galeri)', t: 'file' }, { n: 'preview', l: 'Pratinjau', t: 'html', v: `<div id="photoPreview">${S.photo ? `<img class="product-photo" src="${esc(S.photo)}" alt="Pratinjau foto">` : 'Belum ada foto'}</div>` },
-    { n: 'cat', l: 'Kategori', t: 'select', o: db.cats.map(c => [c, c]), v: p.cat }, { n: 'u', l: 'Satuan dasar terkecil (gram, ml, pcs)', v: p.u, r: 1 }, { n: 'alt', l: 'Satuan lain: nama=jumlah dasar, mis. dus=12', v: alt },
-    { n: 'buy', l: 'Harga modal per satuan dasar', t: 'number', v: p.buy ?? 0 }, { n: 'sell', l: 'Harga jual per satuan dasar', t: 'number', v: p.sell ?? 0 }, { n: 'min', l: 'Stok minimum', t: 'number', v: p.min ?? 0 },
-    ...(id ? [] : [{ n: 'stock', l: 'Stok awal (satuan dasar)', t: 'number', v: 0 }])], async d => {
+    { n: 'cat', l: 'Kategori', t: 'select', o: db.cats.map(c => [c, c]), v: p.cat }, { n: 'u', l: 'Satuan standar (dipakai untuk stok)', t: 'select', o: [...new Set([...UNITS, std])].map(u => [u, u]), v: std },
+    { n: 'units', l: '<b>Satuan jual lain</b>', t: 'block', v: `<div id="urows">${rows}</div><button type="button" class="b2 bs" onclick="addUnitRow()">+ Satuan jual</button>` },
+    { n: 'buy', l: 'Harga modal per <span class="stdu"></span>', t: 'rp', v: p.buy ?? 0 }, { n: 'sell', l: 'Harga jual per <span class="stdu"></span>', t: 'rp', v: p.sell ?? 0 }, { n: 'min', l: 'Stok minimum (<span class="stdu"></span>)', t: 'dec', v: p.min ?? 0 },
+    ...(id ? [] : [{ n: 'stock', l: 'Stok awal (<span class="stdu"></span>, boleh desimal)', t: 'dec', v: 0 }])], async d => {
     delete d.photo;
-    await run('product.save', { ...d, id, image: S.photo, source: S.productSource }); toast('Barang tersimpan');
+    await run('product.save', { ...d, ...readUnits(), id, image: S.photo, source: S.productSource }); toast('Barang tersimpan');
   });
+  const unit = $('#mf [name=u]'); unit.dataset.prev = std; unit.dataset.saved = id ? std : '';
+  unit.onchange = () => changeStdUnit(unit);
+  $('#mf [name=sell]').oninput = syncUnits; syncUnits();
   const code = $('#mf [name=code]'); code.onchange = () => catalogLookup(code.value);
   code.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#mf [name=name]').focus(); catalogLookup(code.value); } };
 }
@@ -620,7 +710,7 @@ function kartu(id) {
 }
 function adj(id, mode) {
   const p = P(id), label = { add: 'Jumlah ditambah', sub: 'Jumlah dikurangi', set: 'Stok sebenarnya' }[mode];
-  modal(`Stok: ${esc(pname(p))}`, [{ n: 'q', l: `${label} (${esc(p.u)}), saat ini ${qt(p.stock)}`, t: 'number', v: mode === 'set' ? p.stock : '', r: 1 }, { n: 'why', l: 'Alasan', r: 1 }], async d => { await run('stock.adjust', { ...d, id, mode }); toast('Stok diperbarui'); });
+  modal(`Stok: ${esc(pname(p))}`, [{ n: 'q', l: `${label} (${esc(p.u)}), saat ini ${qt(p.stock)}`, t: 'dec', v: mode === 'set' ? p.stock : '', r: 1 }, { n: 'why', l: 'Alasan', r: 1 }], async d => { await run('stock.adjust', { ...d, id, mode }); toast('Stok diperbarui'); });
 }
 
 /* ---------- stock opname ---------- */
@@ -632,9 +722,9 @@ function beginStocktake() { S.opname = { id: uid(), items: [] }; render(); $('#o
 function scanToOpname(p) { const row = S.opname?.items.find(i => i.pid === p.id); if (row) row.count = (+row.count || 0) + 1; else S.opname.items.push({ pid: p.id, expected: p.stock, count: 1 }); renderOpnameRows(); beep(true); }
 function renderOpnameRows() {
   const el = $('#opRows'); if (!el || !S.opname) return;
-  el.innerHTML = tbl(['Barang', 'Sistem', 'Fisik', 'Selisih', 'Aksi'], S.opname.items.map((i, n) => { const p = P(i.pid), d = Math.round((Number(i.count) - i.expected) * 1000) / 1000; return [esc(pname(p)), `${qt(i.expected)} ${esc(p.u)}`, `<input type="number" min="0" step="any" inputmode="decimal" value="${esc(i.count)}" oninput="opCount(${n},this)" aria-label="Jumlah fisik">`, `<span id="d${n}">${d > 0 ? '+' : ''}${qt(d)}</span>`, `<button class="b2 bs" onclick="S.opname.items.splice(${n},1);renderOpnameRows()">Hapus</button>`]; }));
+  el.innerHTML = tbl(['Barang', 'Sistem', 'Fisik', 'Selisih', 'Aksi'], S.opname.items.map((i, n) => { const p = P(i.pid), d = Math.round((Number(i.count) - i.expected) * 1000) / 1000; return [esc(pname(p)), `${qt(i.expected)} ${esc(p.u)}`, `<input type="text" inputmode="decimal" value="${esc(i.count)}" oninput="opCount(${n},this)" aria-label="Jumlah fisik">`, `<span id="d${n}">${d > 0 ? '+' : ''}${qt(d)}</span>`, `<button class="b2 bs" onclick="S.opname.items.splice(${n},1);renderOpnameRows()">Hapus</button>`]; }));
 }
-function opCount(n, el) { const i = S.opname.items[n]; i.count = el.value; const d = Math.round((Number(el.value) - i.expected) * 1000) / 1000; $('#d' + n).textContent = (d > 0 ? '+' : '') + qt(d); }
+function opCount(n, el) { const i = S.opname.items[n]; i.count = qn(el.value); const d = Math.round((Number(i.count) - i.expected) * 1000) / 1000; $('#d' + n).textContent = (d > 0 ? '+' : '') + qt(d); }
 function addOpnameProduct() {
   const p = P($('#opProduct').value);
   if (!p) return toast('Pilih produk terlebih dahulu', 'danger');
@@ -650,7 +740,7 @@ function finishStocktake() {
 
 /* ---------- orang, utang, pengaturan ---------- */
 function perForm(k, id) { const x = id ? db[k].find(y => y.id === id) : {}; modal('Data ' + (k === 'sup' ? 'Supplier' : 'Pelanggan'), [{ n: 'name', l: 'Nama', v: x.name, r: 1 }, { n: 'phone', l: 'Kontak', v: x.phone, t: 'tel' }], async d => { await run('person.save', { ...d, kind: k, id }); }); }
-function payForm(id) { const d = db.debts.find(x => x.id === id), r = d.total - d.paid; modal('Pembayaran ' + esc(d.party), [{ n: 'a', l: `Nominal (sisa ${rp(r)})`, t: 'number', v: r, r: 1 }], async f => { await run('debt.pay', { id, a: f.a }); toast('Pembayaran dicatat'); }); }
+function payForm(id) { const d = db.debts.find(x => x.id === id), r = d.total - d.paid; modal('Pembayaran ' + esc(d.party), [{ n: 'a', l: `Nominal (sisa ${rp(r)})`, t: 'rp', v: r, r: 1 }], async f => { await run('debt.pay', { id, a: f.a }); toast('Pembayaran dicatat'); }); }
 function profForm() { modal('Edit Profil', [{ n: 'name', l: 'Nama', v: S.user.name, r: 1 }, { n: 'password', l: 'Password baru (kosongkan jika tidak diganti)', t: 'password' }, { n: 'current', l: 'Password lama (wajib bila ganti password)', t: 'password' }], async d => { await run('profile.save', d); await refresh(); toast('Profil disimpan'); }); }
 function shopForm() { modal('Identitas Warung', [{ n: 'name', l: 'Nama', v: db.shop.name, r: 1 }, { n: 'addr', l: 'Alamat', v: db.shop.addr }, { n: 'phone', l: 'Telepon', v: db.shop.phone, t: 'tel' }], async d => { await run('shop.save', d); }); }
 function userForm() { modal('Akun Baru', [{ n: 'name', l: 'Nama', r: 1 }, { n: 'email', l: 'Email', t: 'email', r: 1 }, { n: 'password', l: 'Password (min 6)', t: 'password', r: 1 }, { n: 'role', l: 'Peran', t: 'select', o: [['kasir', 'Kasir'], ['gudang', 'Admin Gudang']] }], async d => { await run('user.add', d); toast('Akun dibuat'); }); }

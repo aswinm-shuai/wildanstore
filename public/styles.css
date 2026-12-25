@@ -488,3 +488,12 @@ summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
 .scanvideo { max-height: 45vh; }
 .photobtn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 12px; cursor: pointer; margin: 0; }
 #cameraOverlay [hidden] { display: none; }
+
+.weigh { flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.weigh button { min-width: 64px; min-height: 44px; }
+.weigh .byrp { flex: 1 1 160px; min-height: 44px; }
+
+/* baris satuan jual */
+#urows .urow{align-items:flex-end;flex-wrap:wrap;margin-bottom:8px}
+#urows .urow label{min-width:110px;margin:0}
+#urows input[readonly]{opacity:.6}

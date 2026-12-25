@@ -31,6 +31,9 @@ function init(db) {
     CREATE TABLE IF NOT EXISTS activity(seq INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, type TEXT NOT NULL, user TEXT, detail TEXT);
     CREATE TABLE IF NOT EXISTS activity_totals(type TEXT PRIMARY KEY, n INTEGER NOT NULL);
   `);
+  // harga khusus per satuan jual (database lama ditambah kolomnya, data tidak berubah)
+  if (!db.prepare('PRAGMA table_info(products)').all().some(c => c.name === 'altp'))
+    db.exec("ALTER TABLE products ADD COLUMN altp TEXT NOT NULL DEFAULT '{}'");
   if (!db.prepare('SELECT 1 AS x FROM activity_totals LIMIT 1').get())
     db.exec('INSERT OR IGNORE INTO activity_totals(type,n) SELECT type, COUNT(*) FROM activity GROUP BY type');
   const cats = db.prepare('INSERT OR IGNORE INTO categories(name) VALUES(?)');
@@ -47,7 +50,7 @@ const tx = (db, fn) => {
 const getMeta = (db, k, d) => { const r = db.prepare('SELECT v FROM meta WHERE k=?').get(k); return r ? JSON.parse(r.v) : d; };
 const setMeta = (db, k, v) => db.prepare('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, JSON.stringify(v));
 
-const productOut = p => ({ ...p, alt: JSON.parse(p.alt), ph: JSON.parse(p.ph),
+const productOut = p => ({ ...p, alt: JSON.parse(p.alt), altp: JSON.parse(p.altp), ph: JSON.parse(p.ph),
   image: p.image ? `/api/img/${p.id}?v=${Date.parse(p.updated) || 0}` : '' });
 
 /** Snapshot data yang boleh dilihat peran tertentu. */
